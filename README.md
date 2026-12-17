@@ -125,3 +125,5 @@ flowchart TB
     PROCESSES --> DESKTOP
     GPU <--> DESKTOP
 ```
+
+Zależność: https://github.com/portlandhodl/v86_64
