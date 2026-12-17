@@ -1,0 +1,101 @@
+# Getting started
+
+## Szybka ścieżka
+
+```bash
+npm run build      # C3 → build/eos-forge.wasm + build/eos-forge.cjs
+npm run fixture    # NASM → tests/fixtures/boot.flp
+npm test           # testy C3 + testy integracyjne v86_64
+npm run debug      # build + fixture + serwer HTTP przykładu
+```
+
+```mermaid
+flowchart LR
+    BUILD["npm run build"] --> FIXTURE["npm run fixture"]
+    FIXTURE --> TEST["npm test"]
+    TEST --> DEBUG["npm run debug"]
+    DEBUG --> URL["127.0.0.1:8080/examples/basic/index.html"]
+
+    classDef cmd fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    classDef out fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    class BUILD,FIXTURE,TEST,DEBUG cmd
+    class URL out
+```
+
+## Minimalny kod
+
+Import z katalogu głównego (zgodny z README):
+
+```js
+import { eos } from './eos.js'
+
+const vm = await eos.load({
+    config: './examples/basic/config.json',
+    engine: './build/eos-forge.wasm'
+})
+
+vm.event('ready', e => console.log('ready:', e.msg))
+vm.event('warning', e => console.warn('[WARN]', e.msg))
+vm.event('error', e => console.error('[ERROR]', e.msg))
+vm.event('serial', e => process.stdout.write(e.msg))
+
+await vm.mount('display', document.querySelector('canvas'))
+await vm.run()
+```
+
+`engine` można pominąć — API domyślnie użyje `build/eos-forge.wasm`.
+
+## Konfiguracja
+
+Minimalna konfiguracja testowa:
+
+```json
+{
+  "version": 1,
+  "name": "basic-boot-floppy",
+  "backend": "x86_64",
+  "memory": 67108864,
+  "vga_memory": 4194304,
+  "bios": "../../vendor/v86_64/bios/seabios.bin",
+  "vga_bios": "../../vendor/v86_64/bios/vgabios.bin",
+  "boot_order": "floppy",
+  "media": [{ "type": "fda", "url": "../../tests/fixtures/boot.flp" }]
+}
+```
+
+Ścieżki w `bios`, `vga_bios` i `media[].url` są rozwiązywane względem pliku
+konfiguracyjnego. Pełny schemat: [ABI.md](ABI.md#config-schema).
+
+Gotowe konfiguracje:
+
+- `examples/basic/config.json` — samowystarczalny test NASM,
+- `services/linux-x64.json` — wymaga `images/linux.iso`,
+- `services/windows-inf03.json` — wymaga `images/windows-inf03.iso`.
+
+## Co powinieneś zobaczyć
+
+Po uruchomieniu przykładu `examples/basic/` w konsoli i na buforze VGA pojawi się:
+
+```text
+EOS FORGE BOOT OK
+```
+
+To ten sam komunikat, który jest zdefiniowany w `tests/fixtures/boot.asm`.
+Test integracyjny sprawdza go przez zdarzenia `serial`.
+
+## Rozwiązywanie problemów
+
+| Objaw | Rozwiązanie |
+| --- | --- |
+| `emcc not found` | Zainstaluj Emscripten lub ustaw `emsdk_env.sh`. |
+| `nasm not found` | Zainstaluj NASM; `boot.asm` jest assembly, nie JS. |
+| `boot.flp missing` | Uruchom `npm run fixture`. Plik jest generowany i ignorowany przez Git. |
+| `v86.wasm download error` | Uruchom `npm run assets`, aby odtworzyć vendored artefakty. |
+| Brak zdarzeń | Zarejestruj `vm.event(...)` przed `vm.run()`; wcześniejsze zdarzenia są buforowane w hoście. |
+
+## Dokumenty powiązane
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — diagramy warstw, sekwencji i stanów.
+- [IMPLEMENTATION.md](IMPLEMENTATION.md) — co jest zaimplementowane i gdzie.
+- [ABI.md](ABI.md) — kontrakt WASM i schemat konfiguracji.
+- [LICENSES.md](LICENSES.md) — licencje zależności.

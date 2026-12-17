@@ -57,7 +57,7 @@ import { eos } from './eos.js'
 
 const vm = await eos.load({
     config: "./services/windows-inf03.json",
-    engine: "./eos-forge.wasm"
+    engine: "./build/eos-forge.wasm"
 });
 
 vm.event("ready", () => {
@@ -128,19 +128,142 @@ flowchart TB
 
 Zależność: https://github.com/portlandhodl/v86_64
 
-## Status implementacji (v0.1)
+## Architektura implementacji (v0.1)
 
-Pierwsza działająca wersja jest zaimplementowana w tym repozytorium. Rdzeń C3
-kompiluje się do WASM (`build/eos-forge.wasm`), a API JS jest dostępne zarówno
-przez `./eos.js`, jak i `./js/eos.js`. W repozytorium plik silnika znajduje się
-w `./build/eos-forge.wasm`, więc wywołanie z przykładu powyżej wymaga
-`engine: "./build/eos-forge.wasm"` (albo pominięcia `engine` — wtedy API użyje
-tej ścieżki automatycznie).
+Pierwsza działająca wersja jest gotowa. Rdzeń C3 kompiluje się do WASM
+(`build/eos-forge.wasm`, domyślna ścieżka API), a warstwa JS jest dostępna przez
+`./eos.js` oraz `./js/eos.js`. Prawdziwą wirtualizację x86_64 zapewnia vendored
+projekt [`v86_64`](https://github.com/portlandhodl/v86_64) — bez QEMU i bez
+własnego emulatora.
 
-Szczegóły: [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md),
-[docs/ABI.md](docs/ABI.md), [docs/LICENSES.md](docs/LICENSES.md).
+```mermaid
+flowchart LR
+    subgraph USER["Użytkownik"]
+        APP["Aplikacja / CLI"]
+        BROWSER["Przeglądarka"]
+    end
+
+    subgraph HOST["Host API — JavaScript"]
+        API["eos.js<br/>load / event / mount / run"]
+        VADAPTER["v86-backend.js<br/>adapter vtable"]
+        DOM["Canvas + input"]
+    end
+
+    subgraph CORE["Core — C3 / WASM"]
+        ABI["api.c3<br/>eksporty C"]
+        CONFIG["config.c3<br/>walidacja JSON"]
+        MACHINE["machine.c3<br/>cykl życia"]
+        BACKEND["backend.c3<br/>rejestr backendów"]
+        EVENTS["events.c3<br/>kolejka zdarzeń"]
+    end
+
+    subgraph EMU["v86_64 — zależność"]
+        LIB["libv86.mjs"]
+        WASMEMU["v86.wasm"]
+        BIOS["SeaBIOS / VGABIOS"]
+    end
+
+    subgraph GUEST["Gość"]
+        FLOP["boot.asm → boot.flp"]
+        ISO["ISO Linux / Windows"]
+    end
+
+    APP --> API
+    BROWSER --> API
+    API -->|"walidacja i maszyna"| ABI
+    ABI --> CONFIG
+    ABI --> MACHINE
+    MACHINE --> BACKEND
+    MACHINE --> EVENTS
+    API --> VADAPTER
+    VADAPTER -->|"rejestracja vtable"| ABI
+    VADAPTER --> LIB
+    LIB --> WASMEMU
+    BIOS --> LIB
+    FLOP --> LIB
+    ISO --> LIB
+    DOM --> API
+    EVENTS -. "eos_event_pop()" .-> API
+    API -. "callbacki" .-> APP
+
+    classDef core fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    classDef host fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    classDef vendor fill:#fff3e0,stroke:#ef6c00,color:#e65100
+    classDef guest fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
+    classDef user fill:#eceff1,stroke:#455a64,color:#263238
+
+    class ABI,CONFIG,MACHINE,BACKEND,EVENTS core
+    class API,VADAPTER,DOM host
+    class LIB,WASMEMU,BIOS vendor
+    class FLOP,ISO guest
+    class APP,BROWSER user
+```
+
+### Przepływ wywołania
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Aplikacja
+    participant Host as eos.js
+    participant Core as C3 / WASM
+    participant V86 as v86_64
+    participant Guest as Gość
+
+    App->>Host: eos.load(config, engine)
+    Host->>Core: validate + create
+    Core-->>Host: handle i zdarzenia
+    App->>Host: vm.event(name, callback)
+    App->>Host: vm.mount("display", canvas)
+    App->>Host: vm.run()
+    Host->>Core: set_backend + start
+    Host->>V86: new V86(options)
+    V86-->>Host: emulator-ready / emulator-loaded
+    V86->>Guest: boot boot.flp lub ISO
+    Guest-->>V86: bajt na COM1
+    V86-->>Host: serial0-output-byte
+    Host->>Core: eos_event_emit(SERIAL, ...)
+    Core-->>Host: eos_event_pop()
+    Host-->>App: callback event("serial")
+```
+
+### Cykl życia maszyny
+
+```mermaid
+stateDiagram-v2
+    [*] --> READY: create
+    READY --> RUNNING: run
+    RUNNING --> PAUSED: pause
+    PAUSED --> RUNNING: resume
+    RUNNING --> STOPPED: stop
+    PAUSED --> STOPPED: stop
+    STOPPED --> RUNNING: run
+    READY --> ERROR: błąd startu
+    RUNNING --> ERROR: błąd backendu
+    ERROR --> STOPPED: stop
+    STOPPED --> [*]: destroy
+    READY --> [*]: destroy
+```
+
+### Szybki start
 
 ```bash
-npm run build
-npm test
+npm run build      # C3 → WASM
+npm run fixture    # NASM → boot.flp
+npm test           # testy C3 + integracja v86_64
+npm run debug      # serwer HTTP przykładu
 ```
+
+Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` wypisuje
+`EOS FORGE BOOT OK` na VGA i przez emulowany COM1.
+
+### Dokumentacja
+
+| Dokument | Zawartość |
+| --- | --- |
+| [docs/README.md](docs/README.md) | Indeks dokumentacji. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architektura, diagramy warstw, sekwencji i stanów. |
+| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build, testy, debug i rozwiązywanie problemów. |
+| [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | Zakres wersji v0.1 i struktura repo. |
+| [docs/ABI.md](docs/ABI.md) | Kontrakt WASM, zdarzenia i schemat konfiguracji. |
+| [docs/LICENSES.md](docs/LICENSES.md) | Licencje zależności i narzędzi build-time. |
