@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>EOS Forge — basic v86_64 example</title>
+	<style>
+		body { font-family: system-ui, sans-serif; margin: 2rem; background: #111; color: #eee; }
+		canvas { display: block; border: 1px solid #444; background: #000; }
+		pre { background: #000; border: 1px solid #444; padding: 1rem; min-height: 6rem; }
+	</style>
+</head>
+<body>
+	<h1>EOS Forge — v86_64 boot example</h1>
+	<p>
+		Boots the generated <code>boot.flp</code> guest. The guest writes
+		<code>EOS FORGE BOOT OK</code> to emulated COM1 and the VGA text buffer.
+	</p>
+	<canvas id="screen" width="720" height="480" tabindex="0"></canvas>
+	<pre id="log"></pre>
+
+	<script type="module">
+		import { eos } from '../../js/eos.js';
+
+		const log = document.querySelector('#log');
+		const line = (text) => { log.textContent += `${text}\n`; };
+
+		try {
+			const vm = await eos.load({
+				config: new URL('./config.json', import.meta.url).href,
+				engine: new URL('../../build/eos-forge.wasm', import.meta.url).href,
+			});
+
+			vm.event('ready', (event) => line(`ready: ${event.msg}`));
+			vm.event('warning', (event) => line(`[WARN] ${event.msg}`));
+			vm.event('error', (event) => line(`[ERROR] ${event.msg}`));
+			vm.event('serial', (event) => line(`COM1: ${event.msg}`));
+
+			await vm.mount('display', document.querySelector('#screen'));
+			await vm.run();
+			line('guest started');
+		} catch (error) {
+			line(`failed: ${error.message}`);
+			throw error;
+		}
+	</script>
+</body>
+</html>

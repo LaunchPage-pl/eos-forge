@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "name": "windows-inf03",
+  "backend": "x86_64",
+  "memory": 536870912,
+  "vga_memory": 8388608,
+  "bios": "../vendor/v86_64/bios/seabios.bin",
+  "vga_bios": "../vendor/v86_64/bios/vgabios.bin",
+  "boot_order": "cdrom",
+  "devices": {
+    "keyboard": true,
+    "mouse": true
+  },
+  "display": {
+    "width": 1024,
+    "height": 768,
+    "depth": 32
+  },
+  "media": [
+    {
+      "type": "cdrom",
+      "url": "../images/windows-inf03.iso"
+    }
+  ],
+  "comment": "Place the Windows INF03 installation image at images/windows-inf03.iso before running."
+}

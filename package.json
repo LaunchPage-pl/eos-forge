@@ -1,0 +1,15 @@
+{
+  "name": "eos-forge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "C3/WebAssembly core and JavaScript host API for v86_64-backed virtual machines",
+  "scripts": {
+    "assets": "bash scripts/fetch-v86-assets.sh",
+    "build": "bash scripts/build.sh",
+    "debug": "bash debug-start.sh",
+    "test": "bash scripts/test.sh",
+    "test:core": "c3c test eos-forge-native",
+    "test:host": "node --test tests/host.test.mjs"
+  }
+}

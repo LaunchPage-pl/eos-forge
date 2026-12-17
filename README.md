@@ -127,3 +127,20 @@ flowchart TB
 ```
 
 Zależność: https://github.com/portlandhodl/v86_64
+
+## Status implementacji (v0.1)
+
+Pierwsza działająca wersja jest zaimplementowana w tym repozytorium. Rdzeń C3
+kompiluje się do WASM (`build/eos-forge.wasm`), a API JS jest dostępne zarówno
+przez `./eos.js`, jak i `./js/eos.js`. W repozytorium plik silnika znajduje się
+w `./build/eos-forge.wasm`, więc wywołanie z przykładu powyżej wymaga
+`engine: "./build/eos-forge.wasm"` (albo pominięcia `engine` — wtedy API użyje
+tej ścieżki automatycznie).
+
+Szczegóły: [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md),
+[docs/ABI.md](docs/ABI.md), [docs/LICENSES.md](docs/LICENSES.md).
+
+```bash
+npm run build
+npm test
+```

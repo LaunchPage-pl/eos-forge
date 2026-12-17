@@ -5,10 +5,23 @@
   "sources": [ "src/**" ],
   "build-dir": "build",
   "output": "build",
-  "target": "wasm32-unknown-emscripten",
   "targets": {
     "eos-forge": {
-      "type": "executable"
+      "type": "executable",
+      "target": "emscripten",
+      "link-args": [
+        "-sMODULARIZE=1",
+        "-sEXPORT_NAME=createEosForge",
+        "-sENVIRONMENT=web,worker,node",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sALLOW_TABLE_GROWTH=1",
+        "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']",
+        "-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,UTF8ToString,stringToUTF8,lengthBytesUTF8,ccall,cwrap,HEAPU8,HEAPU32"
+      ]
+    },
+    "eos-forge-native": {
+      "type": "executable",
+      "target": "linux-x64"
     }
   },
   "cpu": "generic",

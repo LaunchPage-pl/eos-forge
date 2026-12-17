@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "name": "linux-x64",
+  "backend": "x86_64",
+  "memory": 268435456,
+  "vga_memory": 8388608,
+  "bios": "../vendor/v86_64/bios/seabios.bin",
+  "vga_bios": "../vendor/v86_64/bios/vgabios.bin",
+  "boot_order": "cdrom",
+  "devices": {
+    "keyboard": true,
+    "mouse": true
+  },
+  "display": {
+    "width": 1024,
+    "height": 768,
+    "depth": 32
+  },
+  "media": [
+    {
+      "type": "cdrom",
+      "url": "../images/linux.iso"
+    }
+  ],
+  "comment": "Place a bootable Linux x86_64 ISO at images/linux.iso before running."
+}

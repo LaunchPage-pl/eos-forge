@@ -1,7 +1,7 @@
 module eos_forge;
-import std::io;
 
-fn int main(String[] args) {
-	io::printn("Hello, World!");
+fn int main(String[] args)
+{
+	init_engine();
 	return 0;
 }
