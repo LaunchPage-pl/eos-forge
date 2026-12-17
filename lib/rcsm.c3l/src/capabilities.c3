@@ -25,8 +25,8 @@ struct RcsmCapabilities
     bool acpi;             // ACPI tables
 }
 
-// Bit positions exposed to the JS host through eos_rcsm_caps(). Keep in sync
-// with docs/RCSM.md and js/eos.js.
+// Bit positions of the C3 interface model. These are not a host API: the real
+// RCSM runs in the guest (lib/rcsm.c3l/guest/). See docs/RCSM.md.
 const uint RCSM_CAP_BIOS_VIDEO = 1u;
 const uint RCSM_CAP_BIOS_DISK = 1u << 1;
 const uint RCSM_CAP_BIOS_KEYBOARD = 1u << 2;

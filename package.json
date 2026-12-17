@@ -7,7 +7,7 @@
   "scripts": {
     "assets": "bash scripts/fetch-v86-assets.sh",
     "build": "bash scripts/build.sh",
-    "fixture": "bash tests/fixtures/build-boot-floppy.sh",
+    "fixture": "bash tests/fixtures/build-boot-floppy.sh && bash lib/rcsm.c3l/guest/build.sh",
     "debug": "bash debug-start.sh",
     "test": "bash scripts/test.sh",
     "test:core": "c3c test eos-forge-native",

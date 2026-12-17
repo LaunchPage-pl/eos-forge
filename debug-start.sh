@@ -28,6 +28,9 @@ fi
 echo "== assembling NASM boot fixture =="
 bash tests/fixtures/build-boot-floppy.sh
 
+echo "== assembling RCSM guest =="
+bash lib/rcsm.c3l/guest/build.sh
+
 URL_BASIC="http://${HOST}:${PORT}/examples/basic/index.html"
 URL_EFI="http://${HOST}:${PORT}/examples/efi/"
 echo

@@ -15,21 +15,6 @@ export const EVENT = Object.freeze({
 	SERIAL: 9,
 });
 
-// Capability bits reported by eos_rcsm_caps() in the C3 core. See docs/RCSM.md.
-export const RCSM_CAP = Object.freeze({
-	BIOS_VIDEO: 1,
-	BIOS_DISK: 2,
-	BIOS_KEYBOARD: 4,
-	FS9P: 8,
-	GPT_DISK: 16,
-	GOP_FRAMEBUFFER: 32,
-	OVMF_FIRMWARE: 64,
-	SECURE_BOOT: 128,
-	TPM20: 256,
-	RUNTIME_SERVICES: 512,
-	ACPI: 1024,
-});
-
 const EVENT_NAMES = ['none', 'ready', 'warning', 'error', 'state', 'boot', 'display', 'input', 'backend', 'serial'];
 const IS_NODE = typeof process !== 'undefined' && Boolean(process.versions?.node);
 const encoder = new TextEncoder();
@@ -390,24 +375,6 @@ export const eos = {
 				return new TextDecoder().decode(await vm.fs.read(file));
 			},
 		});
-		const rcsmCaps = mod._eos_rcsm_caps();
-		vm.rcsm = Object.freeze({
-			caps: rcsmCaps,
-			names: RCSM_CAP,
-			get windows11Ready() {
-				return mod._eos_rcsm_windows11_ready(rcsmCaps) === 1;
-			},
-			statusName(code) {
-				const ptr = mod._malloc(64);
-				try {
-					mod._eos_rcsm_status_name(code | 0, ptr, 64);
-					return mod.UTF8ToString(ptr);
-				} finally {
-					mod._free(ptr);
-				}
-			},
-		});
-
 		pumpTimer = setInterval(pump, 40);
 		if (IS_NODE) pumpTimer.unref?.();
 		pump();

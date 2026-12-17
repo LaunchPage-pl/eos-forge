@@ -1,112 +1,67 @@
-# RCSM — odwrotny CSM w C3
+# RCSM — odwrotny CSM w gościu
 
-RCSM (*Reverse Compatibility Support Module*) to biblioteka źródłowa C3 w
-`lib/rcsm.c3l`. Modeluje warstwę firmware, którą musiałby dostarczyć odwrotny
-CSM: zamiast UEFI udającego BIOS (klasyczny CSM), BIOS ładuje mały shim, który
-udostępnia gościowi usługi w stylu UEFI.
+RCSM (*Reverse Compatibility Support Module*) odwraca kierunek klasycznego CSM:
+zamiast „UEFI udaje BIOS”, **BIOS ładuje shim, który udaje UEFI**. Łańcuch jest
+realny i działa na vendored v86_64:
 
 ```
-BIOS/SeaBIOS → boot sector → RCSM shim → Boot Services + protocol database
-                                      → obraz EFI → ExitBootServices → OS
+SeaBIOS → boot sector → shim RCSM → „OS” z interfejsem EFI
 ```
 
-## Co jest zaimplementowane
+Źródła warstwy leżą w `lib/rcsm.c3l/guest/`; skompilowany obraz gościa trafia do
+`build/rcsm.flp`. `tests/` zawiera tylko test, który ten obraz bootuje.
 
-| Moduł | Element |
-| --- | --- |
-| `rcsm::status` | `EFI_STATUS`, bit błędu, nazwy statusów |
-| `rcsm::guid` | `EFI_GUID` oraz GUID-y protokołów z nagłówków EDK II |
-| `rcsm::memory` | `EFI_MEMORY_DESCRIPTOR`, mapa pamięci, `map key` |
-| `rcsm::protocols` | rejestr `LocateProtocol()` |
-| `rcsm::capabilities` | macierz możliwości backendu i bramka Windows 11 |
-| `rcsm::services` | tabele Boot Services / Runtime Services |
-| `rcsm::shim` | maszyna stanów bootu w stylu DUET |
+## Jak to działa
 
-Biblioteka jest czystym C3: nie importuje emulatora, nie startuje gościa i nie
-udaje OVMF. Statusy nieobsługiwanych operacji są zwracane jako
-`EFI_UNSUPPORTED` / `EFI_NOT_FOUND`, zamiast pustych danych.
+| Element | Adres / miejsce | Rola |
+| --- | --- | --- |
+| `boot.asm` | `0x7C00`, sektor 1 | BIOS ładuje sektor; INT 13h czyta shim z sektorów 2..5 i skacze do `0x7E00`. |
+| `shim.asm` | `0x7E00`, sektory 2..5 | Buduje fałszywą `EFI_SYSTEM_TABLE` pod `0x9000`, ładuje payload z sektora 9 i przekazuje sterowanie. |
+| `os.asm` | `0xA000`, sektor 9 | „OS”: sprawdza sygnaturę tabeli i woła `OutputString` przez wskaźnik w tabeli. Nie używa INT 10h/13h/16h. |
 
-### Interfejs C3
+Tabela w `0x9000` ma sygnaturę `RCSM_EFI`, wersję i 4-bajtowy wskaźnik `far`
+do usługi `OutputString`. Usługa ta zapisuje znaki na COM1 i w buforze VGA,
+czyli korzysta z maszyny BIOS pod spodem. Payload widzi interfejs w stylu EFI,
+a nie BIOS.
 
-```c3
-import rcsm;
+Wynik end-to-end (przez emulowany COM1):
 
-RcsmContext ctx;
-rcsm::rcsm_init(&ctx, RcsmBackendKind.V86_64_SEABIOS);
-
-EfiMemoryMap map;
-EfiStatus status = ctx.boot.get_memory_map(&ctx, &map);
-
-void* fs = null;
-status = ctx.boot.locate_protocol(&ctx,
-    rcsm::EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID, &fs);
+```
+RCSM SHIM OK
+EFI OS OK (via RCSM)
 ```
 
-`RcsmContext` zawiera własny arena allocator, mapę pamięci, bazę protokołów
-oraz tabele usług. `RcsmSimpleFs.read_file` domyślnie zwraca
-`EFI_UNSUPPORTED`; host może podmienić wskaźnik funkcji i połączyć go z mostem
-9p (`vm.fs.read()`).
+## Co to nie jest
 
-### Eksporty WASM dla hosta JS
+- To **nie jest OVMF ani prawdziwe UEFI**. v86 (bazowy silnik v86_64) ma
+  otwarty issue [#263 – Support for UEFI BIOS](https://github.com/copy/v86/issues/263)
+  od 2018 r. i nie bootuje OVMF.
+- „OS” w teście to własny payload z `lib/rcsm.c3l/guest/os.asm`, nie Windows
+  ani Linux. Prawdziwy system EFI wymaga firmware OVMF, GOP, zmiennych Secure
+  Boot i TPM 2.0 — tego v86_64 nie dostarcza.
+- Nie ma już API `vm.rcsm`, `eos_rcsm_*`, `RCSM_CAP` ani `windows11Ready`.
+  RCSM jest warstwą w gościu, nie zestawem flag w hoście.
 
-| Eksport | Opis |
-| --- | --- |
-| `eos_rcsm_caps() -> uint` | bitowa macierz możliwości v86_64 |
-| `eos_rcsm_windows11_ready(bits) -> int` | `1` tylko gdy wszystkie wymagania są spełnione |
-| `eos_rcsm_status_name(code, out, len) -> int` | nazwa statusu do logów |
+## Biblioteka C3
 
-Host JS udostępnia to jako `vm.rcsm`:
+`lib/rcsm.c3l/src/*.c3` pozostaje modelowym opisem interfejsu (statusy, GUID-y,
+mapa pamięci, protokoły, tabele usług) i ma własne testy
+`tests/rcsm.test.c3`. Jest to dokumentacja kontraktu po stronie C3, ale
+nie jest uruchamianym shimem — tym jest `guest/*.asm`.
 
-```js
-vm.rcsm.caps                 // np. BIOS_DISK | FS9P
-vm.rcsm.names.OVMF_FIRMWARE  // 64
-vm.rcsm.windows11Ready       // false dla v86_64
-vm.rcsm.statusName(3)        // 'EFI_UNSUPPORTED'
-```
-
-Bity: `BIOS_VIDEO=1`, `BIOS_DISK=2`, `BIOS_KEYBOARD=4`, `FS9P=8`,
-`GPT_DISK=16`, `GOP_FRAMEBUFFER=32`, `OVMF_FIRMWARE=64`, `SECURE_BOOT=128`,
-`TPM20=256`, `RUNTIME_SERVICES=512`, `ACPI=1024`.
-
-## Dlaczego to nie uruchamia Windows 11
-
-`RcsmBackendKind.V86_64_SEABIOS` ustawia tylko `INT 10h/13h/16h` oraz 9p.
-Wymagania Windows 11 — natywny UEFI/OVMF, GPT, GOP, zmienne Secure Boot
-(`PK`/`KEK`/`db`/`dbx`), TPM 2.0 z measured boot, runtime services i ACPI — są
-jawnie oznaczone jako nieobecne. `rcsm_can_boot_windows11()` zwraca `false`,
-a przejście boot flow do `IMAGE_LOADED` kończy się `EFI_UNSUPPORTED`.
-
-Historyczny DUET/EDK2 robił krok BIOS → UEFI i potrafił uruchomić Windows 7 w
-trybie UEFI-GPT, ale nie miał Secure Boot ani TPM 2.0 — więc nawet pełny port
-DUET nie wystarcza dla Windows 11. Wymagany jest inny backend (np. zewnętrzny
-hypervisor z OVMF i wirtualnym TPM); tego repozytorium nie rozszerzamy o QEMU.
-
-Szablon `RcsmBackendKind.OVMF_FULL` opisuje docelową macierz możliwości, nie
-implementację. Służy do testów bramki i do dokumentowania, czego brakuje.
-
-## Przykład w przeglądarce
-
-`examples/efi/index.html` (URL `http://127.0.0.1:8080/examples/efi/`) bootuje
-tego samego gościa co `examples/basic/` i wypisuje `vm.rcsm`: obecne bity,
-`windows11Ready` oraz nazwę statusu `EFI_UNSUPPORTED`. Pokazuje też, że
-`ShellX64.EFI` nie jest uruchamiany — do prawdziwego EFI Shell potrzebny jest
-OVMF/UEFI, którego v86_64 nie posiada. `npm run debug` otwiera ten przykład i
-drukuje oba adresy.
-
-## Budowa i testy
-
-`lib/rcsm.c3l` jest podłączone przez `dependency-search-paths` i `dependencies`
-w `project.json`. Testy C3 znajdują się w `tests/rcsm.test.c3` i są dodawane
-przez `test-sources` targetu `eos-forge-native`.
+## Build i testy
 
 ```bash
-c3c test eos-forge-native   # testy core + 9 testów rcsm
-npm test                    # pełna weryfikacja (C3 + WASM + v86_64)
+npm run fixture   # boot.flp + build/rcsm.flp
+npm test          # 15 testów C3 + host, w tym łańcuch BIOS -> RCSM -> OS
+npm run debug     # http://127.0.0.1:8080/examples/efi/
 ```
 
-## Licencja i pochodzenie
+Asemblacja: `bash lib/rcsm.c3l/guest/build.sh` (NASM). Artefakt `build/rcsm.flp`
+jest ignorowany przez Git — źródła są w `lib/rcsm.c3l/guest/`.
 
-Kod C3 biblioteki powstał na potrzeby EOS Forge. Wartości GUID protokołów
-zostały odczytane z nagłówków TianoCore EDK II (`MdePkg/Include/Protocol/`,
-BSD-2-Clause-Patent); skopiowano wyłącznie identyfikatory 128-bitowe, nie kod
-źródłowy EDK II.
+## Licencja
+
+Kod C3 i assembly powstały na potrzeby EOS Forge. Identyfikatory GUID w
+bibliotece C3 pochodzą z nagłówków TianoCore EDK II (BSD-2-Clause-Patent);
+skopiowano tylko wartości 128-bitowe, nie kod źródłowy EDK II.

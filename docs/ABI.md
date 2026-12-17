@@ -23,32 +23,10 @@ authority; this document is the host contract.
 | `eos_display_attach(handle, width, height, depth)` | Reports a mounted display. |
 | `eos_input_key(handle, code, down)` | Sends a key scancode to the backend. |
 | `eos_input_mouse(handle, dx, dy, buttons)` | Sends relative mouse input to the backend. |
-| `eos_rcsm_caps() -> uint` | Bitmask of reverse-CSM capabilities available in the C3 core. |
-| `eos_rcsm_windows11_ready(bits) -> int` | `1` only when the full Windows 11 firmware capability set is present. |
-| `eos_rcsm_status_name(code, out, out_len) -> int` | Writes the EFI status name to `out`; returns the byte count. |
 
-### Reverse-CSM capability contract
-
-The bits below are produced by `lib/rcsm.c3l` and mirrored as `RCSM_CAP` in
-`js/eos.js`. For the v86_64 backend only `BIOS_VIDEO`, `BIOS_DISK`,
-`BIOS_KEYBOARD` and `FS9P` are set; the rest are deliberately absent.
-
-| Bit | Value | Capability |
-| --- | --- | --- |
-| 0 | 1 | `BIOS_VIDEO` (INT 10h) |
-| 1 | 2 | `BIOS_DISK` (INT 13h) |
-| 2 | 4 | `BIOS_KEYBOARD` (INT 16h) |
-| 3 | 8 | `FS9P` (guest filesystem bridge) |
-| 4 | 16 | `GPT_DISK` |
-| 5 | 32 | `GOP_FRAMEBUFFER` |
-| 6 | 64 | `OVMF_FIRMWARE` |
-| 7 | 128 | `SECURE_BOOT` |
-| 8 | 256 | `TPM20` |
-| 9 | 512 | `RUNTIME_SERVICES` |
-| 10 | 1024 | `ACPI` |
-
-`windows11Ready` requires bits 4..10. It is `false` for v86_64 by design;
-see `docs/RCSM.md` for the rationale and the C3 API.
+RCSM is not part of this ABI. It runs inside the guest as a BIOS-loaded shim
+(`lib/rcsm.c3l/guest/`), not as host-visible capability flags. See
+`docs/RCSM.md`.
 
 Emscripten exports `_malloc`, `_free`, `UTF8ToString`, `stringToUTF8`,
 `addFunction`, `removeFunction`, `HEAPU8` and `HEAPU32` for the host glue.

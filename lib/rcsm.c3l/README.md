@@ -1,30 +1,23 @@
-# rcsm — reverse CSM firmware interface (C3)
+# rcsm — odwrotny CSM
 
-`rcsm` is a small C3 source library that models the **firmware interface** a
-reverse Compatibility Support Module would expose: a BIOS boot sector loads a
-shim, the shim publishes UEFI-style Boot Services and protocols, and the OS is
-handed off through an explicit boot flow.
+Ta biblioteka ma dwie części:
 
-It is a host-side model compiled into the EOS Forge C3/WASM core. It is **not**
-an OVMF image, not a guest bootloader and not a claim that Windows 11 boots on
-v86_64. See `docs/RCSM.md` at the repository root for scope and limits.
-
-## Modules
-
-| Module | Purpose |
+| Katalog | Zawartość |
 | --- | --- |
-| `rcsm::status` | `EFI_STATUS` values and error-bit semantics |
-| `rcsm::guid` | `EFI_GUID` and canonical EDK II protocol identifiers |
-| `rcsm::memory` | memory descriptors, map and key generation |
-| `rcsm::protocols` | minimal `LocateProtocol()` database |
-| `rcsm::capabilities` | backend capability matrix and Windows 11 gate |
-| `rcsm::services` | boot/runtime service tables with explicit unsupported stubs |
-| `rcsm::shim` | DUET-style boot stage machine |
+| `src/*.c3` | model interfejsu RCSM w C3: `EFI_STATUS`, GUID-y, mapa pamięci, protokoły, tabele usług, maszyna stanów |
+| `guest/*.asm` | **uruchamiany** łańcuch BIOS → shim RCSM → „OS”: boot sector, fałszywa tabela EFI w `0x9000`, payload wywołujący usługę EFI zamiast BIOS-int |
 
-All symbols live in module `rcsm`, spread across those files. The C3 compiler
-treats the files as one module; the table above is documentary.
+`guest/build.sh` asembluje źródła NASM do `build/rcsm.flp` (artefakt w `build/`,
+nie w `lib/`). Test hosta bootuje ten obraz na v86_64 i sprawdza na COM1:
 
-## Quick use
+```
+RCSM SHIM OK
+EFI OS OK (via RCSM)
+```
+
+Szczegóły i ograniczenia: `docs/RCSM.md` w katalogu głównym repozytorium.
+
+## Użycie modelu C3
 
 ```c3
 import rcsm;
@@ -35,17 +28,12 @@ rcsm::rcsm_init(&ctx, RcsmBackendKind.V86_64_SEABIOS);
 void* volume = null;
 EfiStatus status = rcsm::rcsm_locate_protocol(
     &ctx, rcsm::EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID, &volume);
-// status == EFI_SUCCESS for the protocol descriptor, whose read_file callback
-// is an EFI_UNSUPPORTED stub until a host wires it to the 9p bridge.
 ```
 
-`rcsm::rcsm_can_boot_windows11(&ctx.caps)` is `false` for the v86_64 template by
-design. Capabilities missing from that backend — native UEFI firmware, GOP,
-Secure Boot variables, TPM 2.0, runtime services and ACPI — are reported as
-absent rather than emulated with placeholder values.
+Model nie jest API hosta — nie ma eksportów `eos_rcsm_*` ani `vm.rcsm`.
+Prawdziwa warstwa działa w gościu (`guest/`).
 
-## License
+## Licencja
 
-Source written for EOS Forge. Protocol GUID values are numeric identifiers from
-TianoCore EDK II headers (BSD-2-Clause-Patent); no EDK II source code is copied
-into this library.
+Kod powstał na potrzeby EOS Forge. Wartości GUID protokołów odczytano z
+nagłówków TianoCore EDK II (BSD-2-Clause-Patent); nie skopiowano kodu EDK II.

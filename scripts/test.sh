@@ -27,6 +27,9 @@ c3c test eos-forge-native
 echo "== NASM boot fixture =="
 bash tests/fixtures/build-boot-floppy.sh
 
+echo "== NASM RCSM guest (BIOS -> shim -> OS) =="
+bash lib/rcsm.c3l/guest/build.sh
+
 echo "== WASM core build =="
 bash scripts/build.sh
 

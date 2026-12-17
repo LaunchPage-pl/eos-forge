@@ -256,29 +256,31 @@ stateDiagram-v2
 
 ### Odwrotny CSM (RCSM)
 
-- `lib/rcsm.c3l` to biblioteka C3 modelująca interfejs firmware odwrotnego CSM:
-  statusy/GUID-y, mapę pamięci, protokoły, tabele Boot/Runtime Services oraz
-  maszynę stanów bootu w stylu DUET. Jest to model host-side w core C3/WASM,
-  nie OVMF i nie kod gościa.
-- `vm.rcsm.caps` raportuje realne możliwości v86_64 (BIOS + 9p); brakujące
-  funkcje (OVMF, GOP, Secure Boot, TPM 2.0, runtime services, ACPI) są
-  oznaczane jako nieobecne, a `vm.rcsm.windows11Ready` zwraca `false`.
-- Szczegóły: [docs/RCSM.md](docs/RCSM.md). Nie deklarujemy obsługi UEFI ani
-  Windows 11 bez prawdziwego backendu firmware.
+- `lib/rcsm.c3l/guest/` zawiera **uruchamiany** łańcuch
+  `BIOS → shim RCSM → „OS”`: boot sector ładuje shim, shim wystawia fałszywą
+  tabelę EFI pod `0x9000`, a payload woła jej usługę `OutputString` zamiast
+  BIOS-int. Gość myśli, że ma UEFI; w rzeczywistości działa na BIOS-ie.
+- Artefakt `build/rcsm.flp` powstaje przez `npm run fixture`; test hosta
+  sprawdza na COM1: `RCSM SHIM OK`, `EFI OS OK (via RCSM)`.
+- Część `lib/rcsm.c3l/src/*.c3` pozostaje modelowym kontraktem interfejsu
+  w C3. Nie ma już API `vm.rcsm`, `eos_rcsm_*` ani flag `windows11Ready`.
+- To nie jest OVMF ani prawdziwy system EFI. Szczegóły i granice:
+  [docs/RCSM.md](docs/RCSM.md).
 
 ### Szybki start
 
 ```bash
 npm run build      # C3 → WASM
-npm run fixture    # NASM → boot.flp
+npm run fixture    # NASM → boot.flp + build/rcsm.flp
 npm test           # testy C3 + integracja v86_64
 npm run debug      # serwer HTTP przykładu
 ```
 
 Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` wypisuje
 `EOS FORGE BOOT OK` na VGA i przez emulowany COM1. Przykład
-`http://127.0.0.1:8080/examples/efi/` bootstrapuje ten sam gościa i pokazuje
-macierz RCSM: `ShellX64.EFI` wymaga OVMF/UEFI, którego v86_64 nie ma.
+`http://127.0.0.1:8080/examples/efi/` bootuje łańcuch
+`BIOS → RCSM → „OS”` i pokazuje na COM1, że gość używa podrobionego EFI zamiast
+BIOS-int.
 
 ### Dokumentacja
 

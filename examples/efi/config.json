@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "efi-shell-rcsm-probe",
+  "name": "rcsm-reverse-csm",
   "backend": "x86_64",
   "memory": 67108864,
   "vga_memory": 4194304,
@@ -20,8 +20,8 @@
   "media": [
     {
       "type": "fda",
-      "url": "../../tests/fixtures/boot.flp"
+      "url": "../../build/rcsm.flp"
     }
   ],
-  "comment": "Boots a real SeaBIOS guest and reports the RCSM capability gate for ShellX64.EFI."
+  "comment": "BIOS loads the RCSM shim; the guest OS uses a spoofed EFI table instead of BIOS interrupts."
 }

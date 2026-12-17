@@ -62,17 +62,3 @@ fn int eos_input_mouse(int handle, int dx, int dy, int buttons) @export("eos_inp
 {
 	return machine_mouse(handle, dx, dy, buttons);
 }
-
-// Reverse-CSM introspection. These functions expose the capability model from
-// lib/rcsm.c3l without changing the existing machine ABI.
-fn uint eos_rcsm_caps() @export("eos_rcsm_caps") => host_rcsm_caps();
-
-fn int eos_rcsm_windows11_ready(uint bits) @export("eos_rcsm_windows11_ready")
-{
-	return host_rcsm_windows11_ready(bits);
-}
-
-fn int eos_rcsm_status_name(int code, char* out, int out_len) @export("eos_rcsm_status_name")
-{
-	return host_rcsm_status_name(code, out, out_len);
-}

@@ -4,7 +4,7 @@
 
 ```bash
 npm run build      # C3 → build/eos-forge.wasm + build/eos-forge.cjs
-npm run fixture    # NASM → tests/fixtures/boot.flp
+npm run fixture    # NASM → tests/fixtures/boot.flp + build/rcsm.flp
 npm test           # testy C3 + testy integracyjne v86_64
 npm run debug      # build + fixture + serwer HTTP przykładu
 ```
@@ -15,11 +15,12 @@ flowchart LR
     FIXTURE --> TEST["npm test"]
     TEST --> DEBUG["npm run debug"]
     DEBUG --> URL["127.0.0.1:8080/examples/basic/index.html"]
+    DEBUG --> EFI["127.0.0.1:8080/examples/efi/"]
 
     classDef cmd fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
     classDef out fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     class BUILD,FIXTURE,TEST,DEBUG cmd
-    class URL out
+    class URL,EFI out
 ```
 
 ## Minimalny kod
@@ -69,7 +70,7 @@ konfiguracyjnego. Pełny schemat: [ABI.md](ABI.md#config-schema).
 Gotowe konfiguracje:
 
 - `examples/basic/config.json` — samowystarczalny test NASM,
-- `examples/efi/config.json` — ten sam gość z raportem RCSM dla `ShellX64.EFI`.
+- `examples/efi/config.json` — łańcuch `BIOS → RCSM → „OS”` (`build/rcsm.flp`).
 
 ### Odczyt filesystemu z JS
 
@@ -91,11 +92,15 @@ const text = await vm.fs.readText('/hello.txt')   // string
 
 Przykładowy manifest i blob są w `tests/fixtures/fs/`.
 
-### UEFI
+### RCSM i UEFI
 
 `firmware: "bios"` (albo brak pola) wybiera SeaBIOS. Wartość
 `firmware: "uefi"` kończy się błędem walidacji — vendored v86_64 nie posiada
 OVMF/UEFI, więc nie ma cichego fallbacku do BIOS-u.
+
+RCSM nie zmienia firmware’u hosta. To shim w gościu: BIOS ładuje
+`lib/rcsm.c3l/guest/`, który wystawia podroboną tabelę EFI. Gość używa jej
+zamiast BIOS-int. Informacje o buildzie i granicach: [RCSM.md](RCSM.md).
 
 ## Co powinieneś zobaczyć
 
@@ -108,9 +113,15 @@ EOS FORGE BOOT OK
 To ten sam komunikat, który jest zdefiniowany w `tests/fixtures/boot.asm`.
 Test integracyjny sprawdza go przez zdarzenia `serial`.
 
-Przykład `http://127.0.0.1:8080/examples/efi/` dodatkowo wypisuje możliwości
-`vm.rcsm` i informację, że `ShellX64.EFI` nie zostanie uruchomiony: v86_64 nie
-ma OVMF/UEFI. Jest to jawny raport zamiast udawanego EFI Shell.
+Przykład `http://127.0.0.1:8080/examples/efi/` wypisuje na COM1:
+
+```text
+RCSM SHIM OK
+EFI OS OK (via RCSM)
+```
+
+To dowód, że BIOS załadował shim, a „OS” użył podrobionej usługi EFI zamiast
+BIOS-int. Nie jest to prawdziwy system EFI — granice opisuje [RCSM.md](RCSM.md).
 
 ## Rozwiązywanie problemów
 
@@ -118,7 +129,7 @@ ma OVMF/UEFI. Jest to jawny raport zamiast udawanego EFI Shell.
 | --- | --- |
 | `emcc not found` | Zainstaluj Emscripten lub ustaw `emsdk_env.sh`. |
 | `nasm not found` | Zainstaluj NASM; `boot.asm` jest assembly, nie JS. |
-| `boot.flp missing` | Uruchom `npm run fixture`. Plik jest generowany i ignorowany przez Git. |
+| `boot.flp missing` / `rcsm.flp missing` | Uruchom `npm run fixture`. Oba pliki są generowane i ignorowane przez Git. |
 | `v86.wasm download error` | Uruchom `npm run assets`, aby odtworzyć vendored artefakty. |
 | Brak zdarzeń | Zarejestruj `vm.event(...)` przed `vm.run()`; wcześniejsze zdarzenia są buforowane w hoście. |
 | `eos.fs.read: filesystem is not available` | Dodaj `config.filesystem` i wywołuj `vm.fs.read()` po `vm.run()`. |

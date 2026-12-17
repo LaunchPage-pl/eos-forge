@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { eos, EVENT, RCSM_CAP } from '../js/eos.js';
+import { eos, EVENT } from '../js/eos.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ENGINE = path.join(ROOT, 'build', 'eos-forge.wasm');
@@ -15,7 +15,12 @@ const VGA_BIOS = path.join(ROOT, 'vendor', 'v86_64', 'bios', 'vgabios.bin');
 const FLOPPY_PATH = fileURLToPath(new URL('./fixtures/boot.flp', import.meta.url));
 const FS_BASEFS = path.join(ROOT, 'tests', 'fixtures', 'fs', 'basefs.json');
 const FS_FILES = path.join(ROOT, 'tests', 'fixtures', 'fs', 'files');
-const EFI_CONFIG = path.join(ROOT, 'examples', 'efi', 'config.json');
+const RCSM_FLP = path.join(ROOT, 'build', 'rcsm.flp');
+
+// Emitted by lib/rcsm.c3l/guest: BIOS loads the shim, the shim builds a
+// spoofed EFI table, and the OS payload calls it instead of BIOS interrupts.
+const RCSM_SHIM_TEXT = 'RCSM SHIM OK\r\n';
+const RCSM_OS_TEXT = 'EFI OS OK (via RCSM)\r\n';
 
 // Keep in sync with the `message` label in tests/fixtures/boot.asm.
 const BOOT_TEXT = 'EOS FORGE BOOT OK\r\n';
@@ -65,13 +70,6 @@ test('null backend covers config, events and machine lifecycle', { timeout: 1500
 		vm.event('display', (event) => displays.push(event.msg));
 
 		assert.equal(vm.state(), STATE.READY);
-		// The reverse-CSM model reports real capabilities only: v86_64 has BIOS
-		// and 9p, but no OVMF/GOP/Secure Boot/TPM/runtime services.
-		assert.equal(vm.rcsm.caps & RCSM_CAP.BIOS_DISK, RCSM_CAP.BIOS_DISK);
-		assert.equal(vm.rcsm.caps & RCSM_CAP.FS9P, RCSM_CAP.FS9P);
-		assert.equal(vm.rcsm.caps & RCSM_CAP.OVMF_FIRMWARE, 0);
-		assert.equal(vm.rcsm.windows11Ready, false);
-		assert.equal(vm.rcsm.statusName(3), 'EFI_UNSUPPORTED');
 		assert.equal(await vm.mount('display'), vm);
 		assert.equal(displays.length, 1);
 		assert.ok(warnings.some((message) => message.includes('unknown configuration key')));
@@ -135,18 +133,38 @@ test('real v86_64 boots a guest and forwards serial output as events', { timeout
 	});
 });
 
-test('EFI Shell example reports the RCSM capability gate', async () => {
-	const vm = await eos.load({ config: EFI_CONFIG, engine: ENGINE, glue: GLUE });
-	try {
-		// ShellX64.EFI needs real OVMF/UEFI. The example config uses BIOS and
-		// the v86_64 capability template honestly reports the shell as absent.
-		assert.equal(vm.rcsm.caps & RCSM_CAP.OVMF_FIRMWARE, 0);
-		assert.equal(vm.rcsm.caps & RCSM_CAP.BIOS_DISK, RCSM_CAP.BIOS_DISK);
-		assert.equal(vm.rcsm.windows11Ready, false);
-		assert.equal(vm.rcsm.statusName(3), 'EFI_UNSUPPORTED');
-	} finally {
+test('BIOS -> RCSM -> OS chain runs a spoofed EFI interface', { timeout: 30000 }, async () => {
+	const config = {
+		version: 1,
+		name: 'rcsm-chain-test',
+		backend: 'x86_64',
+		memory: 64 * 1024 * 1024,
+		vga_memory: 4 * 1024 * 1024,
+		bios: BIOS,
+		vga_bios: VGA_BIOS,
+		boot_order: 'floppy',
+		media: [{ type: 'fda', url: RCSM_FLP }],
+	};
+
+	await withConfig(config, async (configPath) => {
+		const serial = [];
+		const errors = [];
+		const vm = await eos.load({ config: configPath, engine: ENGINE, glue: GLUE });
+		vm.event('serial', (event) => serial.push(event.msg));
+		vm.event('error', (event) => errors.push(event.msg));
+
+		await vm.mount('display');
+		await vm.run();
+
+		await waitFor(() => {
+			const output = serial.join('');
+			return output.includes(RCSM_SHIM_TEXT) && output.includes(RCSM_OS_TEXT);
+		});
+		assert.deepEqual(errors, []);
+
+		await vm.stop();
 		await vm.destroy();
-	}
+	});
 });
 
 test('UEFI firmware is rejected instead of silently falling back to BIOS', async () => {

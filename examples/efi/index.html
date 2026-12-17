@@ -3,30 +3,27 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>EOS Forge — EFI Shell / RCSM example</title>
+	<title>EOS Forge — reverse CSM (RCSM) example</title>
 	<style>
 		body { font-family: system-ui, sans-serif; margin: 2rem; background: #111; color: #eee; }
 		canvas { display: block; border: 1px solid #444; background: #000; }
-		pre { background: #000; border: 1px solid #444; padding: 1rem; min-height: 12rem; }
-		.gate { border-left: 4px solid #ef6c00; padding-left: 1rem; }
+		pre { background: #000; border: 1px solid #444; padding: 1rem; min-height: 8rem; }
 		code { color: #a5d6a7; }
 	</style>
 </head>
 <body>
-	<h1>EOS Forge — EFI Shell capability probe</h1>
-	<p class="gate">
-		This example boots the same real SeaBIOS guest as
-		<a href="../basic/">examples/basic</a> and reports the reverse-CSM
-		capability matrix through <code>vm.rcsm</code>. A real
-		<code>ShellX64.EFI</code> needs OVMF/UEFI; vendored v86_64 has no such
-		firmware path, so the page shows the honest capability check instead of
-		pretending to launch the shell.
+	<h1>EOS Forge — BIOS → RCSM → OS</h1>
+	<p>
+		The real SeaBIOS loads a boot sector, which loads the RCSM shim. The shim
+		publishes a spoofed EFI table at <code>0x9000</code>; the guest OS calls
+		its <code>OutputString</code> service instead of using BIOS interrupts.
+		The OS believes it is on UEFI — underneath it is still BIOS.
 	</p>
 	<canvas id="screen" width="720" height="480" tabindex="0"></canvas>
 	<pre id="log"></pre>
 
 	<script type="module">
-		import { eos, RCSM_CAP } from '../../js/eos.js';
+		import { eos } from '../../js/eos.js';
 
 		const log = document.querySelector('#log');
 		const line = (text) => { log.textContent += `${text}\n`; };
@@ -36,19 +33,6 @@
 				config: new URL('./config.json', import.meta.url).href,
 				engine: new URL('../../build/eos-forge.wasm', import.meta.url).href,
 			});
-			const has = (bit) => (vm.rcsm.caps & bit) !== 0;
-
-			const present = Object.entries(RCSM_CAP)
-				.filter(([, bit]) => has(bit))
-				.map(([name]) => name);
-			line(`RCSM caps: ${present.join(', ') || 'none'}`);
-			line(`OVMF firmware: ${has(RCSM_CAP.OVMF_FIRMWARE) ? 'yes' : 'no'}`);
-			line(`EFI Shell (ShellX64.EFI): ${has(RCSM_CAP.OVMF_FIRMWARE)
-				? 'available'
-				: 'unavailable — v86_64 has no OVMF/UEFI (no mock launch)'}`);
-			line(`Windows 11 ready: ${vm.rcsm.windows11Ready}`);
-			line(`EFI_UNSUPPORTED → ${vm.rcsm.statusName(3)}`);
-			line('');
 
 			vm.event('ready', (event) => line(`ready: ${event.msg}`));
 			vm.event('warning', (event) => line(`[WARN] ${event.msg}`));
