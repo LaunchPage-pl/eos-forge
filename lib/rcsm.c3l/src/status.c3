@@ -2,24 +2,24 @@ module rcsm;
 
 // EFI_STATUS subset (UEFI 2.11 Appendix D). In UEFI the type is UINTN; this
 // host-side model always uses 64 bits so the same ABI is visible on both the
-// native (linux-x64) and WebAssembly (wasm32) builds of EOS Forge.
+// native (linux-x64) and WebAssembly (wasm32) builds of EOS Forge. Errors carry
+// bit 63 just as they do in the guest shim (guest/efi64.inc).
 alias EfiStatus = ulong;
 
 const EfiStatus EFI_SUCCESS = 0;
-const EfiStatus EFI_LOAD_ERROR = 1;
-const EfiStatus EFI_INVALID_PARAMETER = 2;
-const EfiStatus EFI_UNSUPPORTED = 3;
-const EfiStatus EFI_BAD_BUFFER_SIZE = 4;
-const EfiStatus EFI_BUFFER_TOO_SMALL = 5;
-const EfiStatus EFI_NOT_READY = 6;
-const EfiStatus EFI_DEVICE_ERROR = 7;
-const EfiStatus EFI_WRITE_PROTECTED = 8;
-const EfiStatus EFI_OUT_OF_RESOURCES = 9;
-const EfiStatus EFI_NOT_FOUND = 10;
-const EfiStatus EFI_ACCESS_DENIED = 11;
-const EfiStatus EFI_ABORTED = 15;
-
 const EfiStatus EFI_ERROR_BIT = 0x8000000000000000ul;
+const EfiStatus EFI_LOAD_ERROR = EFI_ERROR_BIT | 1;
+const EfiStatus EFI_INVALID_PARAMETER = EFI_ERROR_BIT | 2;
+const EfiStatus EFI_UNSUPPORTED = EFI_ERROR_BIT | 3;
+const EfiStatus EFI_BAD_BUFFER_SIZE = EFI_ERROR_BIT | 4;
+const EfiStatus EFI_BUFFER_TOO_SMALL = EFI_ERROR_BIT | 5;
+const EfiStatus EFI_NOT_READY = EFI_ERROR_BIT | 6;
+const EfiStatus EFI_DEVICE_ERROR = EFI_ERROR_BIT | 7;
+const EfiStatus EFI_WRITE_PROTECTED = EFI_ERROR_BIT | 8;
+const EfiStatus EFI_OUT_OF_RESOURCES = EFI_ERROR_BIT | 9;
+const EfiStatus EFI_NOT_FOUND = EFI_ERROR_BIT | 10;
+const EfiStatus EFI_ACCESS_DENIED = EFI_ERROR_BIT | 11;
+const EfiStatus EFI_ABORTED = EFI_ERROR_BIT | 15;
 
 fn bool efi_is_error(EfiStatus status) => (status & EFI_ERROR_BIT) != 0;
 

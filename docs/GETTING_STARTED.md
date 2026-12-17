@@ -99,9 +99,10 @@ Przykładowy manifest i blob są w `tests/fixtures/fs/`.
 OVMF/UEFI, więc nie ma cichego fallbacku do BIOS-u.
 
 RCSM64 nie zmienia firmware’u hosta. To shim w gościu: BIOS ładuje
-`lib/rcsm.c3l/guest/`, który przechodzi do trybu 64-bit, wystawia podroboną
-tabelę EFI 2.x i wywołuje payload z `RCX`/`RDX` w stylu UEFI. Gość używa usług
-EFI zamiast BIOS-int. Informacje o buildzie i granicach: [RCSM.md](RCSM.md).
+`lib/rcsm.c3l/guest/`, który przechodzi do trybu 64-bit, wystawia tabelę EFI 2.x
+i wywołuje payload z `RCX`/`RDX` w stylu UEFI. Gość używa usług EFI-style
+zamiast BIOS-int: mapy pamięci z E820, puli alokatora, ConOut/ConIn i Boot
+Services. Informacje o buildzie i granicach: [RCSM.md](RCSM.md).
 
 ## Co powinieneś zobaczyć
 
@@ -120,12 +121,16 @@ Przykład `http://127.0.0.1:8080/examples/efi/` wypisuje na COM1:
 RCSM64: BIOS -> long mode
 RCSM64 LONG MODE OK
 RCSM64 EFI TABLE OK
+EFI MEMORY MAP OK
+EFI POOL OK
+EFI CONIN OK
 EFI BOOT SERVICES OK
 UEFI OS OK (via RCSM64)
 ```
 
-To dowód, że BIOS załadował shim, shim przeszedł do trybu 64-bit, wystawił
-tabelę EFI 2.x, a „OS” użył podrobionych usług EFI (ConOut i Boot Services)
+Test wstrzykuje klawisz `a`, żeby `ReadKeyStroke()` miał co obsłużyć. To dowód,
+że BIOS załadował shim, shim przeszedł do trybu 64-bit i wystawił tabelę EFI 2.x,
+a „OS” użył działającej mapy pamięci E820, puli, ConOut/ConIn i Boot Services
 zamiast BIOS-int. Nie jest to prawdziwy system EFI — granice opisuje
 [RCSM.md](RCSM.md).
 

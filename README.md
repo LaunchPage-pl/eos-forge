@@ -258,12 +258,16 @@ stateDiagram-v2
 
 - `lib/rcsm.c3l/guest/` zawiera **uruchamiany** łańcuch
   `BIOS → RCSM64 w long mode → „OS”`: boot sector ładuje shim, shim przechodzi
-  do trybu 64-bit, wystawia fałszywą tabelę `EFI_SYSTEM_TABLE` (EFI 2.x) pod
-  `0x20000`, a 64-bitowy payload woła jej usługi (`OutputString`, Boot Services)
-  zamiast BIOS-int. Gość myśli, że ma UEFI; w rzeczywistości działa na BIOS-ie.
+  do trybu 64-bit, wystawia tabelę `EFI_SYSTEM_TABLE` (EFI 2.x) pod `0x20000`,
+  a 64-bitowy payload woła jej usługi zamiast BIOS-int. Gość widzi interfejs w
+  stylu EFI; w rzeczywistości działa na BIOS-ie.
+- Usługi naprawdę działają: `GetMemoryMap()` czyta E820 i wycina regiony shimu,
+  `AllocatePool()`/`FreePool()` zarządzają listą wolnych bloków z coalescingiem,
+  ConOut zapisuje na VGA/COM1, a ConIn czyta klawisze PS/2. `ExitBootServices()`
+  sprawdza aktualny `MapKey`, a `Stall()` używa PIT. Statusy błędów mają bit 63.
 - Artefakt `build/rcsm.flp` powstaje przez `npm run fixture`; test hosta
-  sprawdza na COM1 m.in. `RCSM64 LONG MODE OK`, `RCSM64 EFI TABLE OK`,
-  `EFI BOOT SERVICES OK`, `UEFI OS OK (via RCSM64)`.
+  sprawdza na COM1 m.in. `EFI MEMORY MAP OK`, `EFI POOL OK`, `EFI CONIN OK`,
+  `EFI BOOT SERVICES OK`, `UEFI OS OK (via RCSM64)` i wstrzykuje klawisz `a`.
 - Część `lib/rcsm.c3l/src/*.c3` pozostaje modelowym kontraktem interfejsu
   w C3. Nie ma już API `vm.rcsm`, `eos_rcsm_*` ani flag `windows11Ready`.
 - To nie jest OVMF ani prawdziwy system EFI. Szczegóły i granice:
@@ -282,7 +286,9 @@ Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` wypisuje
 `EOS FORGE BOOT OK` na VGA i przez emulowany COM1. Przykład
 `http://127.0.0.1:8080/examples/efi/` bootuje łańcuch
 `BIOS → RCSM64 (long mode) → „UEFI OS”` i pokazuje na COM1, że 64-bitowy gość
-używa podrobionego EFI 2.x zamiast BIOS-int.
+używa EFI-style mapy pamięci E820, puli alokatora, ConOut/ConIn i Boot Services
+zamiast BIOS-int. To wciąż nie jest prawdziwy UEFI — granice opisuje
+[docs/RCSM.md](docs/RCSM.md).
 
 ### Dokumentacja
 

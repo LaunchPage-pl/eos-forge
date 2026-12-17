@@ -15,10 +15,12 @@
 	<h1>EOS Forge — BIOS → RCSM64 → UEFI OS</h1>
 	<p>
 		The real SeaBIOS loads a boot sector, which loads the RCSM64 shim. The shim
-		switches the vCPU to 64-bit long mode and publishes a spoofed EFI 2.x
-		<code>EFI_SYSTEM_TABLE</code> at <code>0x20000</code>; the 64-bit OS payload
-		calls <code>OutputString</code> and Boot Services instead of using BIOS
-		interrupts. The OS believes it is on UEFI — underneath it is still BIOS.
+		switches the vCPU to 64-bit long mode and publishes an EFI 2.x-shaped
+		<code>EFI_SYSTEM_TABLE</code> at <code>0x20000</code>. The 64-bit OS payload
+		uses a real E820-backed <code>GetMemoryMap()</code>, pool allocator,
+		ConOut/ConIn and Boot Services instead of BIOS interrupts. Click the canvas
+		and press <kbd>a</kbd> when asked for ConIn input. This is still BIOS underneath,
+		not OVMF or real UEFI.
 	</p>
 	<canvas id="screen" width="720" height="480" tabindex="0"></canvas>
 	<pre id="log"></pre>
@@ -38,7 +40,6 @@
 			vm.event('ready', (event) => line(`ready: ${event.msg}`));
 			vm.event('warning', (event) => line(`[WARN] ${event.msg}`));
 			vm.event('error', (event) => line(`[ERROR] ${event.msg}`));
-			vm.event('serial', (event) => line(`COM1: ${event.msg}`));
 
 			await vm.mount('display', document.querySelector('#screen'));
 			await vm.run();

@@ -112,11 +112,12 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
   README diagram are not implemented in this version.
 - UEFI/OVMF boot is unavailable in v86_64. `firmware: "uefi"` fails validation
   instead of silently switching to BIOS.
-- RCSM64 is a guest-side BIOS shim that enters 64-bit long mode and spoofs an
-  EFI 2.x interface; it is not a guest firmware replacement. Its "OS" is our own
-  payload; a real EFI OS still needs OVMF, GOP, Secure Boot variables, TPM 2.0,
-  runtime services and ACPI, which v86_64 does not provide. See
-  [RCSM.md](RCSM.md).
+- RCSM64 is a guest-side BIOS shim that enters 64-bit long mode and exposes an
+  EFI 2.x-shaped interface with a real E820-backed memory map, pool allocator,
+  ConOut/ConIn and Boot Services; it is not a guest firmware replacement. Its
+  "OS" is our own payload; a real EFI OS still needs OVMF, GOP, Secure Boot
+  variables, TPM 2.0, runtime services and ACPI, which v86_64 does not provide.
+  See [RCSM.md](RCSM.md).
 - Networking, audio, VirtIO GPU and save/restore are not exposed by the host
   API yet. Serial output, VGA display and keyboard/mouse basics are.
 - The C3 core is a small fixed-size engine (8 machines, 4 backends, 128 queued

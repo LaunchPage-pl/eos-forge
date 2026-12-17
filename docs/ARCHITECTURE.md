@@ -167,11 +167,12 @@ flowchart LR
   Pole `firmware: "uefi"` jest odrzucane przez walidator zamiast powodować
   cichy fallback do BIOS-u.
 - **RCSM64 działa w gościu, nie w hoście** — BIOS ładuje shim z
-  `lib/rcsm.c3l/guest/`, który przechodzi do long mode, wystawia podrobioną
-  tabelę EFI 2.x i przekazuje sterowanie 64-bitowemu payloadowi zgodnie z
-  konwencją UEFI (`RCX`/`RDX`). Payload wywołuje usługi EFI zamiast BIOS-int.
-  Nie zastępuje OVMF, GOP, Secure Boot ani TPM 2.0. Szczegóły w
-  [RCSM.md](RCSM.md).
+  `lib/rcsm.c3l/guest/`, który przechodzi do long mode, wystawia tabelę w stylu
+  EFI 2.x i przekazuje sterowanie 64-bitowemu payloadowi zgodnie z konwencją
+  UEFI (`RCX`/`RDX`). Payload wywołuje działające usługi EFI-style: mapę pamięci
+  z E820, pulę `AllocatePool()`/`FreePool()`, ConOut/ConIn i Boot Services
+  zamiast BIOS-int. Nie zastępuje OVMF, GOP, Secure Boot ani TPM 2.0. Szczegóły
+  w [RCSM.md](RCSM.md).
 
 Odczyt filesystemu gościa idzie przez `vm.fs.read()` / `vm.fs.readText()` do
 9p w v86_64; szczegóły w [ABI.md](ABI.md#filesystem-bridge-v86_64-9p).

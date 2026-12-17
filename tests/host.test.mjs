@@ -18,10 +18,14 @@ const FS_FILES = path.join(ROOT, 'tests', 'fixtures', 'fs', 'files');
 const RCSM_FLP = path.join(ROOT, 'build', 'rcsm.flp');
 
 // Emitted by lib/rcsm.c3l/guest: BIOS loads the shim, which switches to 64-bit
-// long mode, publishes a spoofed EFI 2.x table, and hands RCX/RDX to a 64-bit
-// payload that calls EFI services instead of BIOS interrupts.
+// long mode, publishes an EFI 2.x-shaped table with real E820 map, pool,
+// ConOut/ConIn and Boot Services, then hands RCX/RDX to a 64-bit payload that
+// calls EFI services instead of BIOS interrupts.
 const RCSM64_LM_TEXT = 'RCSM64 LONG MODE OK\r\n';
 const RCSM64_EFI_TEXT = 'RCSM64 EFI TABLE OK\r\n';
+const RCSM64_MEMORY_MAP_TEXT = 'EFI MEMORY MAP OK\r\n';
+const RCSM64_POOL_TEXT = 'EFI POOL OK\r\n';
+const RCSM64_CONIN_TEXT = 'EFI CONIN OK\r\n';
 const RCSM64_BOOT_SERVICES_TEXT = 'EFI BOOT SERVICES OK\r\n';
 const RCSM64_OS_TEXT = 'UEFI OS OK (via RCSM64)\r\n';
 
@@ -136,7 +140,7 @@ test('real v86_64 boots a guest and forwards serial output as events', { timeout
 	});
 });
 
-test('BIOS -> RCSM64 long-mode -> UEFI OS chain runs a spoofed EFI interface', { timeout: 30000 }, async () => {
+test('BIOS -> RCSM64 long-mode -> UEFI OS chain runs real EFI-style services', { timeout: 30000 }, async () => {
 	const config = {
 		version: 1,
 		name: 'rcsm-chain-test',
@@ -158,11 +162,18 @@ test('BIOS -> RCSM64 long-mode -> UEFI OS chain runs a spoofed EFI interface', {
 
 		await vm.mount('display');
 		await vm.run();
+		// Give SeaBIOS time to finish its own keyboard probing, then inject a
+		// real scancode for ConIn's ReadKeyStroke() to consume.
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		await vm.sendText('a');
 
 		await waitFor(() => {
 			const output = serial.join('');
 			return output.includes(RCSM64_LM_TEXT)
 				&& output.includes(RCSM64_EFI_TEXT)
+				&& output.includes(RCSM64_MEMORY_MAP_TEXT)
+				&& output.includes(RCSM64_POOL_TEXT)
+				&& output.includes(RCSM64_CONIN_TEXT)
 				&& output.includes(RCSM64_BOOT_SERVICES_TEXT)
 				&& output.includes(RCSM64_OS_TEXT);
 		});

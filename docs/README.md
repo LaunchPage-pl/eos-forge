@@ -20,5 +20,5 @@ flowchart TB
 | [GETTING_STARTED.md](GETTING_STARTED.md) | Build, testy, przykład przeglądarkowy, troubleshooting. |
 | [IMPLEMENTATION.md](IMPLEMENTATION.md) | Status implementacji, struktura katalogów, ograniczenia. |
 | [ABI.md](ABI.md) | Eksporty WASM, kody zdarzeń, vtable backendu, schemat JSON. |
-| [RCSM.md](RCSM.md) | Model C3 i uruchamiany łańcuch RCSM64: BIOS → long mode → spoofed EFI 2.x → 64-bit payload; możliwości i ograniczenia. |
+| [RCSM.md](RCSM.md) | Model C3 i uruchamiany łańcuch RCSM64: BIOS → long mode → EFI 2.x-shaped usługi (E820 map, pool, ConOut/ConIn) → 64-bit payload; możliwości i ograniczenia. |
 | [LICENSES.md](LICENSES.md) | Licencje vendored artefaktów i narzędzi build-time. |

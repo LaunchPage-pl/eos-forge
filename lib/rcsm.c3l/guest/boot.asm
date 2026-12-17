@@ -7,7 +7,7 @@ BITS 16
 ORG 0x7C00
 
 SHIM_LOAD_OFF equ 0x7E00
-SHIM_SECTORS  equ 8              ; sectors 2..9: real-mode loader + 64-bit EFI shim
+SHIM_SECTORS  equ 16             ; sectors 2..17: real-mode loader + 64-bit EFI shim
 DRIVE_SAVE    equ 0x7DF0
 
 start:
@@ -17,7 +17,7 @@ start:
     mov sp, 0x7B00              ; stack below the boot sector
     mov [DRIVE_SAVE], dl        ; BIOS boot drive
 
-    ; Read sectors 2..9 into 0x0000:0x7E00 (RCSM64 shim).
+    ; Read sectors 2..17 into 0x0000:0x7E00 (RCSM64 shim).
     mov bx, SHIM_LOAD_OFF
     mov es, ax
     mov ah, 0x02

@@ -23,5 +23,5 @@
       "url": "../../build/rcsm.flp"
     }
   ],
-  "comment": "BIOS loads the RCSM64 shim; it switches to 64-bit long mode and publishes a spoofed EFI 2.x table for the OS payload instead of BIOS interrupts."
+  "comment": "BIOS loads the RCSM64 shim; it switches to 64-bit long mode and publishes an EFI 2.x-shaped table with a real E820 memory map, pool allocator, ConOut/ConIn and Boot Services for the payload instead of BIOS interrupts. This is not OVMF or real UEFI."
 }
