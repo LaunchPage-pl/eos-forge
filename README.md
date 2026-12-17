@@ -50,3 +50,78 @@ flowchart TB
     EVENTS <--> HOST
     JS <--> HOST
 ```
+
+Docelowe uruchamianie:
+```js
+import { eos } from './eos.js'
+
+const vm = await eos.load({
+    config: "./services/windows-inf03.json",
+    engine: "./eos-forge.wasm"
+});
+
+vm.event("ready", () => {
+    console.log("Guest OS ready");
+});
+
+vm.event("warning", e => {
+    console.log(`[WARN] ${e.msg}`);
+});
+
+vm.event("error", e => {
+    console.log(`[ERROR] ${e.msg}`);
+});
+
+await vm.mount("display", document.querySelector("canvas"));
+await vm.run();
+```
+
+Przykład działania bazowany na Windows:
+
+```mermaid
+
+flowchart TB
+    USER["User / Developer"]
+    JS["eos.js - JavaScript SDK"]
+    CFG["windows-inf03.json"]
+    ENGINE["eos-forge.wasm"]
+
+    subgraph EMU["EOS Forge - x86_64 Emulator"]
+        CPU["x86_64 CPU Emulator"]
+        MMU["MMU / Memory Manager"]
+        IRQ["Interrupt Controller"]
+        CLOCK["Timers / RTC"]
+        BIOS["BIOS / UEFI Firmware"]
+
+        subgraph DEVICES["Virtual Hardware"]
+            GPU["VGA / Display Adapter"]
+            DISK["SATA / NVMe Controller"]
+            NET["Ethernet Controller"]
+            AUDIO["Audio Controller"]
+            INPUT["Keyboard / Mouse / USB"]
+            PCI["PCI / ACPI / SMBIOS"]
+        end
+    end
+
+    subgraph GUEST["Guest Operating System"]
+        BOOT["Windows Boot Manager"]
+        KERNEL["Windows NT Kernel"]
+        DRIVERS["Windows Drivers"]
+        PROCESSES["Windows Processes"]
+        DESKTOP["Windows Login / Desktop"]
+    end
+
+    USER --> JS
+    CFG --> JS
+    JS --> ENGINE
+    ENGINE --> EMU
+    CPU <--> MMU
+    CPU <--> IRQ
+    BIOS --> BOOT
+    DEVICES <--> CPU
+    BOOT --> KERNEL
+    KERNEL --> DRIVERS
+    DRIVERS --> PROCESSES
+    PROCESSES --> DESKTOP
+    GPU <--> DESKTOP
+```
