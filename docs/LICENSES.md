@@ -34,4 +34,9 @@ Guest operating systems and installation media are **not** included. The
 `services/*.json` configs refer to user-supplied ISO files under `images/`.
 The tiny test floppy in `tests/fixtures/boot.flp` is assembled from
 `tests/fixtures/boot.asm` (NASM) and contains only a real-mode boot sector
-written for this project; it contains no third-party code.
+written for this project; it contains no third-party code. The RCSM64 demo
+floppy `build/rcsm.flp` is assembled from `lib/rcsm.c3l/guest/*.asm` and
+`efi64.inc` (NASM). It contains the project's BIOS boot sector, long-mode shim,
+spoofed EFI 2.x tables and 64-bit payload; no third-party boot image is bundled.
+The GUID constants in the C3 model originate from TianoCore EDK II headers
+(BSD-2-Clause-Patent), but only 128-bit values were copied, not EDK II code.

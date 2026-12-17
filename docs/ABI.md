@@ -24,7 +24,8 @@ authority; this document is the host contract.
 | `eos_input_key(handle, code, down)` | Sends a key scancode to the backend. |
 | `eos_input_mouse(handle, dx, dy, buttons)` | Sends relative mouse input to the backend. |
 
-RCSM is not part of this ABI. It runs inside the guest as a BIOS-loaded shim
+RCSM64 is not part of this ABI. It runs inside the guest as a BIOS-loaded shim
+that switches to 64-bit long mode and publishes a spoofed EFI 2.x system table
 (`lib/rcsm.c3l/guest/`), not as host-visible capability flags. See
 `docs/RCSM.md`.
 

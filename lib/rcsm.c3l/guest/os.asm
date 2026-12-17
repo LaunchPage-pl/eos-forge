@@ -1,56 +1,116 @@
-; "OS" payload for the reverse-CSM end-to-end test.
+; 64-bit "OS" payload for the reverse-CSM end-to-end test.
 ;
-; It never executes INT 10h / INT 13h / INT 16h. It looks up the spoofed EFI
-; table at 0x0000:0x9000, verifies its signature and calls OutputString through
-; the far pointer in that table. From its point of view it is running on UEFI;
-; in reality the call lands in the RCSM shim, which uses the BIOS underneath.
+; Entered exactly like a UEFI application: RCX = ImageHandle,
+; RDX = EFI_SYSTEM_TABLE*. It never executes INT 10h / 13h / 16h. Everything,
+; including console output, memory map, pool allocation, Stall and
+; ExitBootServices, goes through the spoofed UEFI tables published by RCSM64.
 
-BITS 16
-ORG 0xA000
+%include "efi64.inc"
 
-EFI_TABLE equ 0x9000
+BITS 64
+ORG 0x30000
+default rel
 
 start:
-    xor ax, ax
+    mov r15, rdx                    ; EFI_SYSTEM_TABLE*
+    mov rsp, 0x2F000
+    xor rbp, rbp
+    sub rsp, 48                     ; shadow space + 5th argument slot
+
+    mov ax, 0x10
     mov ds, ax
     mov es, ax
     mov ss, ax
-    mov sp, 0x8E00              ; below the EFI table, never overwrites it
 
-    ; Verify the spoofed EFI_SYSTEM_TABLE signature.
-    mov si, efi_signature
-    mov di, EFI_TABLE
-    mov cx, 8
-    repe cmpsb
-    jne .no_efi
+    ; Verify the header exactly as a UEFI loader would.
+    mov rax, EFI_SYSTEM_TABLE_SIGNATURE
+    cmp qword [r15 + EFI_SYSTEM_TABLE.Header + EFI_TABLE_HEADER.Signature], rax
+    jne .fail
+    cmp dword [r15 + EFI_SYSTEM_TABLE.Header + EFI_TABLE_HEADER.Revision], EFI_2_00_SYSTEM_TABLE_REVISION
+    jb .fail
+    cmp qword [r15 + EFI_SYSTEM_TABLE.ConOut], 0
+    je .fail
 
-    ; DS:SI = message; far-call [ES:0x000A] from the table. The table lives at
-    ; linear 0x9000, so ES must be 0x0900 (not 0) when reading its pointer.
-    mov si, msg_os
-    mov ax, 0x0900
-    mov es, ax
-    call far [es:0x000A]
+    mov r14, [r15 + EFI_SYSTEM_TABLE.ConOut]
+    mov r12, [r15 + EFI_SYSTEM_TABLE.BootServices]
+    test r12, r12
+    jz .fail
+
+    lea rdx, [msg_table]
+    call print_efi
+
+    ; GetMemoryMap(&size, buffer, &key, &descriptor_size, &version)
+    mov qword [rsp + 32], 0         ; version (5th argument)
+    lea rcx, [map_size]
+    lea rdx, [memory_map]
+    lea r8, [map_key]
+    lea r9, [desc_size]
+    call [r12 + EFI_BOOT_SERVICES.GetMemoryMap]
+    test rax, rax
+    jnz .fail
+    cmp qword [map_key], 5
+    jne .fail
+    cmp qword [desc_size], EFI_MEMORY_DESCRIPTOR_size
+    jne .fail
+
+    ; AllocatePool, Stall, then ExitBootServices with the key we just received.
+    mov rcx, EFI_LOADER_DATA
+    mov rdx, 64
+    lea r8, [pool_ptr]
+    call [r12 + EFI_BOOT_SERVICES.AllocatePool]
+    test rax, rax
+    jnz .fail
+    cmp qword [pool_ptr], 0x22000
+    jne .fail
+
+    mov rcx, 1000
+    call [r12 + EFI_BOOT_SERVICES.Stall]
+
+    mov rcx, 1                      ; ImageHandle
+    mov rdx, [map_key]
+    call [r12 + EFI_BOOT_SERVICES.ExitBootServices]
+    test rax, rax
+    jnz .fail
+
+    lea rdx, [msg_services]
+    call print_efi
+    lea rdx, [msg_ok]
+    call print_efi
+
 .halt:
-    hlt
-    jmp .halt
+    cli
+    jmp .halt                       ; no HLT: v86_64 has no IDT in this payload
 
-.no_efi:
-    mov si, msg_no_efi
-    call .print_local
-    jmp .halt
-
-; Last-resort BIOS-free fallback: COM1 only, used only when no table exists.
-.print_local:
+.fail:
+    mov rsi, msg_fail
 .next:
     lodsb
     test al, al
-    jz .done
+    jz .halt
     mov dx, 0x03F8
     out dx, al
     jmp .next
-.done:
+
+; RDX = UTF-16 string. RCX = This.
+print_efi:
+    mov rcx, r14
+    call [rcx + EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL.OutputString]
     ret
 
-efi_signature db 'RCSM_EFI'
-msg_os        db 'EFI OS OK (via RCSM)', 0x0D, 0x0A, 0
-msg_no_efi    db 'NO EFI TABLE', 0
+msg_table:
+    dw 'R', 'C', 'S', 'M', '6', '4', ' ', 'E', 'F', 'I', ' ', 'T', 'A', 'B', 'L', 'E'
+    dw ' ', 'O', 'K', 0x0D, 0x0A, 0
+msg_services:
+    dw 'E', 'F', 'I', ' ', 'B', 'O', 'O', 'T', ' ', 'S', 'E', 'R', 'V', 'I', 'C', 'E', 'S'
+    dw ' ', 'O', 'K', 0x0D, 0x0A, 0
+msg_ok:
+    dw 'U', 'E', 'F', 'I', ' ', 'O', 'S', ' ', 'O', 'K', ' ', '(', 'v', 'i', 'a', ' '
+    dw 'R', 'C', 'S', 'M', '6', '4', ')', 0x0D, 0x0A, 0
+msg_fail db 'UEFI OS FAIL', 0
+
+    align 8
+map_size    dq 0
+map_key     dq 0
+desc_size   dq 0
+pool_ptr    dq 0
+memory_map  times 5 * EFI_MEMORY_DESCRIPTOR_size db 0

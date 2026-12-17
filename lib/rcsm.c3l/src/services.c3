@@ -39,8 +39,9 @@ struct RcsmRuntimeServices
 
 const int RCSM_ARENA_SIZE = 4096;
 const int RCSM_ERROR_LEN = 64;
-const ulong RCSM_SYSTEM_TABLE_SIGNATURE = 0x5243534d; // 'RCSM', not an EFI signature
-const uint RCSM_TABLE_REVISION = 0x00010000;
+// Same signature/revision as the EFI 2.x table published by guest/shim.asm.
+const ulong RCSM_SYSTEM_TABLE_SIGNATURE = 0x5453595320494249; // "IBI SYST"
+const uint RCSM_TABLE_REVISION = 0x00020000;
 
 struct RcsmArena
 {
@@ -54,8 +55,9 @@ struct RcsmSimpleFs
     RcsmFsRead read_file;
 }
 
-// Local model of EFI_SYSTEM_TABLE. It is deliberately not a guest-visible EFI
-// system table: v86_64 has no long-mode DXE environment to hand it to.
+// Local model of EFI_SYSTEM_TABLE. It deliberately does not mirror the full
+// guest-visible table layout: the runnable shim publishes that in 64-bit long
+// mode (guest/shim.asm), while this C3 struct is the contract used by tests.
 struct RcsmSystemTable
 {
     ulong signature;

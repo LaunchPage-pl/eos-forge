@@ -70,7 +70,7 @@ konfiguracyjnego. Pełny schemat: [ABI.md](ABI.md#config-schema).
 Gotowe konfiguracje:
 
 - `examples/basic/config.json` — samowystarczalny test NASM,
-- `examples/efi/config.json` — łańcuch `BIOS → RCSM → „OS”` (`build/rcsm.flp`).
+- `examples/efi/config.json` — łańcuch `BIOS → RCSM64 (long mode) → „UEFI OS”` (`build/rcsm.flp`).
 
 ### Odczyt filesystemu z JS
 
@@ -92,15 +92,16 @@ const text = await vm.fs.readText('/hello.txt')   // string
 
 Przykładowy manifest i blob są w `tests/fixtures/fs/`.
 
-### RCSM i UEFI
+### RCSM64 i UEFI
 
 `firmware: "bios"` (albo brak pola) wybiera SeaBIOS. Wartość
 `firmware: "uefi"` kończy się błędem walidacji — vendored v86_64 nie posiada
 OVMF/UEFI, więc nie ma cichego fallbacku do BIOS-u.
 
-RCSM nie zmienia firmware’u hosta. To shim w gościu: BIOS ładuje
-`lib/rcsm.c3l/guest/`, który wystawia podroboną tabelę EFI. Gość używa jej
-zamiast BIOS-int. Informacje o buildzie i granicach: [RCSM.md](RCSM.md).
+RCSM64 nie zmienia firmware’u hosta. To shim w gościu: BIOS ładuje
+`lib/rcsm.c3l/guest/`, który przechodzi do trybu 64-bit, wystawia podroboną
+tabelę EFI 2.x i wywołuje payload z `RCX`/`RDX` w stylu UEFI. Gość używa usług
+EFI zamiast BIOS-int. Informacje o buildzie i granicach: [RCSM.md](RCSM.md).
 
 ## Co powinieneś zobaczyć
 
@@ -116,12 +117,17 @@ Test integracyjny sprawdza go przez zdarzenia `serial`.
 Przykład `http://127.0.0.1:8080/examples/efi/` wypisuje na COM1:
 
 ```text
-RCSM SHIM OK
-EFI OS OK (via RCSM)
+RCSM64: BIOS -> long mode
+RCSM64 LONG MODE OK
+RCSM64 EFI TABLE OK
+EFI BOOT SERVICES OK
+UEFI OS OK (via RCSM64)
 ```
 
-To dowód, że BIOS załadował shim, a „OS” użył podrobionej usługi EFI zamiast
-BIOS-int. Nie jest to prawdziwy system EFI — granice opisuje [RCSM.md](RCSM.md).
+To dowód, że BIOS załadował shim, shim przeszedł do trybu 64-bit, wystawił
+tabelę EFI 2.x, a „OS” użył podrobionych usług EFI (ConOut i Boot Services)
+zamiast BIOS-int. Nie jest to prawdziwy system EFI — granice opisuje
+[RCSM.md](RCSM.md).
 
 ## Rozwiązywanie problemów
 

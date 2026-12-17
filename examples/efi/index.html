@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>EOS Forge — reverse CSM (RCSM) example</title>
+	<title>EOS Forge — reverse CSM (RCSM64) example</title>
 	<style>
 		body { font-family: system-ui, sans-serif; margin: 2rem; background: #111; color: #eee; }
 		canvas { display: block; border: 1px solid #444; background: #000; }
@@ -12,12 +12,13 @@
 	</style>
 </head>
 <body>
-	<h1>EOS Forge — BIOS → RCSM → OS</h1>
+	<h1>EOS Forge — BIOS → RCSM64 → UEFI OS</h1>
 	<p>
-		The real SeaBIOS loads a boot sector, which loads the RCSM shim. The shim
-		publishes a spoofed EFI table at <code>0x9000</code>; the guest OS calls
-		its <code>OutputString</code> service instead of using BIOS interrupts.
-		The OS believes it is on UEFI — underneath it is still BIOS.
+		The real SeaBIOS loads a boot sector, which loads the RCSM64 shim. The shim
+		switches the vCPU to 64-bit long mode and publishes a spoofed EFI 2.x
+		<code>EFI_SYSTEM_TABLE</code> at <code>0x20000</code>; the 64-bit OS payload
+		calls <code>OutputString</code> and Boot Services instead of using BIOS
+		interrupts. The OS believes it is on UEFI — underneath it is still BIOS.
 	</p>
 	<canvas id="screen" width="720" height="480" tabindex="0"></canvas>
 	<pre id="log"></pre>

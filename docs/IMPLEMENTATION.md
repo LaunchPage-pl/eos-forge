@@ -40,10 +40,10 @@ binary is used by this repository.
 - `firmware: "bios"` selects the SeaBIOS path. `firmware: "uefi"` is rejected
   explicitly because v86_64 has no OVMF/UEFI boot support.
 - `lib/rcsm.c3l/guest/` implements the real reverse-CSM chain in the guest:
-  BIOS boot sector → shim → payload that calls a spoofed EFI table at `0x9000`
-  instead of BIOS interrupts. `lib/rcsm.c3l/src/*.c3` remains the C3 interface
-  model used by unit tests. There is no `vm.rcsm`, `eos_rcsm_*` or
-  `windows11Ready` host API.
+  BIOS boot sector → shim that enters 64-bit long mode → 64-bit payload that
+  calls a spoofed EFI 2.x table at `0x20000` instead of BIOS interrupts.
+  `lib/rcsm.c3l/src/*.c3` remains the C3 interface model used by unit tests.
+  There is no `vm.rcsm`, `eos_rcsm_*` or `windows11Ready` host API.
 - A real boot-sector guest is written in NASM (`tests/fixtures/boot.asm`) and
   assembled into `boot.flp` by `tests/fixtures/build-boot-floppy.sh`. It is used
   by both the Node integration test and the browser example.
@@ -90,13 +90,13 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
 | --- | --- |
 | `src/` | C3 core and exported C ABI |
 | `lib/rcsm.c3l/src/` | C3 model of the RCSM interface (unit-tested) |
-| `lib/rcsm.c3l/guest/` | NASM sources for the real BIOS → RCSM → OS chain |
+| `lib/rcsm.c3l/guest/` | NASM sources for the real BIOS → RCSM64 (long mode) → UEFI OS chain |
 | `eos.js` | Root re-export so `import { eos } from './eos.js'` works |
 | `js/eos.js` | JavaScript host API matching the README |
 | `js/v86-backend.js` | v86_64 vtable adapter; no emulator logic |
 | `vendor/v86_64/` | pinned v86_64 WASM, BIOS images, JS bundle and licenses |
 | `examples/basic/` | runnable browser demo with a real boot floppy |
-| `examples/efi/` | browser demo booting the real BIOS → RCSM → OS chain |
+| `examples/efi/` | browser demo booting the real BIOS → RCSM64 → UEFI OS chain |
 | `tests/` | Host tests and NASM guest fixture (`boot.asm` → `boot.flp`) |
 | `scripts/` | reproducible build, asset fetch and test scripts |
 | `docs/ABI.md` | stable WASM ABI and config schema |
@@ -112,9 +112,10 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
   README diagram are not implemented in this version.
 - UEFI/OVMF boot is unavailable in v86_64. `firmware: "uefi"` fails validation
   instead of silently switching to BIOS.
-- RCSM is a guest-side BIOS shim, not a guest firmware replacement. Its "OS" is
-  our own payload; a real EFI OS still needs OVMF, GOP, Secure Boot variables,
-  TPM 2.0, runtime services and ACPI, which v86_64 does not provide. See
+- RCSM64 is a guest-side BIOS shim that enters 64-bit long mode and spoofs an
+  EFI 2.x interface; it is not a guest firmware replacement. Its "OS" is our own
+  payload; a real EFI OS still needs OVMF, GOP, Secure Boot variables, TPM 2.0,
+  runtime services and ACPI, which v86_64 does not provide. See
   [RCSM.md](RCSM.md).
 - Networking, audio, VirtIO GPU and save/restore are not exposed by the host
   API yet. Serial output, VGA display and keyboard/mouse basics are.

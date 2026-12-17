@@ -37,8 +37,8 @@ flowchart LR
     subgraph GUEST["Środowisko gościa"]
         FLOPPY["boot.asm → boot.flp"]
         RCSM_BOOT["RCSM boot sector"]
-        RCSM_SHIM["RCSM shim<br/>podrobiona tabela EFI @0x9000"]
-        RCSM_OS["OS payload<br/>wywołanie EFI zamiast BIOS-int"]
+        RCSM_SHIM["RCSM64 shim<br/>long mode + EFI 2.x @0x20000"]
+        RCSM_OS["64-bit OS payload<br/>wywołanie EFI zamiast BIOS-int"]
         ISO["ISO Linux / Windows"]
         FS9P["9p filesystem<br/>basefs + baseurl"]
     end
@@ -163,13 +163,15 @@ flowchart LR
   emulatora ani nie używa QEMU.
 - **Kolejka zdarzeń** rozprzęga szybkie zdarzenia emulatora od callbacków JS,
   więc zdarzenia z `load()` nie giną przed zarejestrowaniem listenerów.
-- **UEFI nie jest udawane** — v86_64 ładuje tylko SeaBIOS/Bochs BIOS. Pole
-  `firmware: "uefi"` jest odrzucane przez walidator zamiast powodować cichy
-  fallback do BIOS-u.
-- **RCSM działa w gościu, nie w hoście** — BIOS ładuje shim z
-  `lib/rcsm.c3l/guest/`, który wystawia podrobioną tabelę EFI; payload wywołuje
-  ją zamiast BIOS-int. Nie zastępuje OVMF, GOP, Secure Boot ani TPM 2.0.
-  Szczegóły w [RCSM.md](RCSM.md).
+- **Firmware hosta nie udaje UEFI** — v86_64 ładuje tylko SeaBIOS/Bochs BIOS.
+  Pole `firmware: "uefi"` jest odrzucane przez walidator zamiast powodować
+  cichy fallback do BIOS-u.
+- **RCSM64 działa w gościu, nie w hoście** — BIOS ładuje shim z
+  `lib/rcsm.c3l/guest/`, który przechodzi do long mode, wystawia podrobioną
+  tabelę EFI 2.x i przekazuje sterowanie 64-bitowemu payloadowi zgodnie z
+  konwencją UEFI (`RCX`/`RDX`). Payload wywołuje usługi EFI zamiast BIOS-int.
+  Nie zastępuje OVMF, GOP, Secure Boot ani TPM 2.0. Szczegóły w
+  [RCSM.md](RCSM.md).
 
 Odczyt filesystemu gościa idzie przez `vm.fs.read()` / `vm.fs.readText()` do
 9p w v86_64; szczegóły w [ABI.md](ABI.md#filesystem-bridge-v86_64-9p).

@@ -254,14 +254,16 @@ stateDiagram-v2
   przez walidator — v86_64 nie ma ścieżki bootu OVMF/UEFI, więc nie ma cichego
   fallbacku do SeaBIOS.
 
-### Odwrotny CSM (RCSM)
+### Odwrotny CSM (RCSM64)
 
 - `lib/rcsm.c3l/guest/` zawiera **uruchamiany** łańcuch
-  `BIOS → shim RCSM → „OS”`: boot sector ładuje shim, shim wystawia fałszywą
-  tabelę EFI pod `0x9000`, a payload woła jej usługę `OutputString` zamiast
-  BIOS-int. Gość myśli, że ma UEFI; w rzeczywistości działa na BIOS-ie.
+  `BIOS → RCSM64 w long mode → „OS”`: boot sector ładuje shim, shim przechodzi
+  do trybu 64-bit, wystawia fałszywą tabelę `EFI_SYSTEM_TABLE` (EFI 2.x) pod
+  `0x20000`, a 64-bitowy payload woła jej usługi (`OutputString`, Boot Services)
+  zamiast BIOS-int. Gość myśli, że ma UEFI; w rzeczywistości działa na BIOS-ie.
 - Artefakt `build/rcsm.flp` powstaje przez `npm run fixture`; test hosta
-  sprawdza na COM1: `RCSM SHIM OK`, `EFI OS OK (via RCSM)`.
+  sprawdza na COM1 m.in. `RCSM64 LONG MODE OK`, `RCSM64 EFI TABLE OK`,
+  `EFI BOOT SERVICES OK`, `UEFI OS OK (via RCSM64)`.
 - Część `lib/rcsm.c3l/src/*.c3` pozostaje modelowym kontraktem interfejsu
   w C3. Nie ma już API `vm.rcsm`, `eos_rcsm_*` ani flag `windows11Ready`.
 - To nie jest OVMF ani prawdziwy system EFI. Szczegóły i granice:
@@ -279,8 +281,8 @@ npm run debug      # serwer HTTP przykładu
 Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` wypisuje
 `EOS FORGE BOOT OK` na VGA i przez emulowany COM1. Przykład
 `http://127.0.0.1:8080/examples/efi/` bootuje łańcuch
-`BIOS → RCSM → „OS”` i pokazuje na COM1, że gość używa podrobionego EFI zamiast
-BIOS-int.
+`BIOS → RCSM64 (long mode) → „UEFI OS”` i pokazuje na COM1, że 64-bitowy gość
+używa podrobionego EFI 2.x zamiast BIOS-int.
 
 ### Dokumentacja
 

@@ -17,10 +17,13 @@ const FS_BASEFS = path.join(ROOT, 'tests', 'fixtures', 'fs', 'basefs.json');
 const FS_FILES = path.join(ROOT, 'tests', 'fixtures', 'fs', 'files');
 const RCSM_FLP = path.join(ROOT, 'build', 'rcsm.flp');
 
-// Emitted by lib/rcsm.c3l/guest: BIOS loads the shim, the shim builds a
-// spoofed EFI table, and the OS payload calls it instead of BIOS interrupts.
-const RCSM_SHIM_TEXT = 'RCSM SHIM OK\r\n';
-const RCSM_OS_TEXT = 'EFI OS OK (via RCSM)\r\n';
+// Emitted by lib/rcsm.c3l/guest: BIOS loads the shim, which switches to 64-bit
+// long mode, publishes a spoofed EFI 2.x table, and hands RCX/RDX to a 64-bit
+// payload that calls EFI services instead of BIOS interrupts.
+const RCSM64_LM_TEXT = 'RCSM64 LONG MODE OK\r\n';
+const RCSM64_EFI_TEXT = 'RCSM64 EFI TABLE OK\r\n';
+const RCSM64_BOOT_SERVICES_TEXT = 'EFI BOOT SERVICES OK\r\n';
+const RCSM64_OS_TEXT = 'UEFI OS OK (via RCSM64)\r\n';
 
 // Keep in sync with the `message` label in tests/fixtures/boot.asm.
 const BOOT_TEXT = 'EOS FORGE BOOT OK\r\n';
@@ -133,7 +136,7 @@ test('real v86_64 boots a guest and forwards serial output as events', { timeout
 	});
 });
 
-test('BIOS -> RCSM -> OS chain runs a spoofed EFI interface', { timeout: 30000 }, async () => {
+test('BIOS -> RCSM64 long-mode -> UEFI OS chain runs a spoofed EFI interface', { timeout: 30000 }, async () => {
 	const config = {
 		version: 1,
 		name: 'rcsm-chain-test',
@@ -158,7 +161,10 @@ test('BIOS -> RCSM -> OS chain runs a spoofed EFI interface', { timeout: 30000 }
 
 		await waitFor(() => {
 			const output = serial.join('');
-			return output.includes(RCSM_SHIM_TEXT) && output.includes(RCSM_OS_TEXT);
+			return output.includes(RCSM64_LM_TEXT)
+				&& output.includes(RCSM64_EFI_TEXT)
+				&& output.includes(RCSM64_BOOT_SERVICES_TEXT)
+				&& output.includes(RCSM64_OS_TEXT);
 		});
 		assert.deepEqual(errors, []);
 

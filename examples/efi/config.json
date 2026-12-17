@@ -23,5 +23,5 @@
       "url": "../../build/rcsm.flp"
     }
   ],
-  "comment": "BIOS loads the RCSM shim; the guest OS uses a spoofed EFI table instead of BIOS interrupts."
+  "comment": "BIOS loads the RCSM64 shim; it switches to 64-bit long mode and publishes a spoofed EFI 2.x table for the OS payload instead of BIOS interrupts."
 }
