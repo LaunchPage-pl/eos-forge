@@ -38,7 +38,8 @@ binary is used by this repository.
   `vm.fs.readText()`; the C3 validator accepts `filesystem.basefs`/`baseurl`
   or `proxy_url` configs.
 - `firmware: "bios"` selects the SeaBIOS path. `firmware: "uefi"` is rejected
-  explicitly because v86_64 has no OVMF/UEFI boot support.
+  explicitly because the vendored build ships no `OVMF.fd`; this is our
+  validation boundary, not a statement quoted from the v86_64 README.
 - `lib/rcsm.c3l/guest/` implements the real reverse-CSM chain in the guest:
   BIOS boot sector → shim that enters 64-bit long mode → 64-bit payload that
   calls a spoofed EFI 2.x table at `0x20000` instead of BIOS interrupts.
@@ -106,12 +107,12 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
 
 - The `null` backend is a lifecycle/test backend only; it does not virtualize
   hardware. Real virtualization requires `backend: "x86_64"`.
-- Guest operating system images are not redistributed. The service configs
-  expect user-supplied ISO files under `images/`.
+- Guest operating system images are not redistributed. The example configs in
+  `examples/*/config.json` expect user-supplied ISO files under `images/`.
 - v86_64 currently targets x86_64 guests only; architectures mentioned in the
   README diagram are not implemented in this version.
-- UEFI/OVMF boot is unavailable in v86_64. `firmware: "uefi"` fails validation
-  instead of silently switching to BIOS.
+- UEFI/OVMF boot is not provided by the vendored v86_64 build. `firmware: "uefi"`
+  fails validation instead of silently switching to BIOS.
 - RCSM64 is a guest-side BIOS shim that enters 64-bit long mode and exposes an
   EFI 2.x-shaped interface with a real E820-backed memory map, pool allocator,
   ConOut/ConIn and Boot Services; it is not a guest firmware replacement. Its

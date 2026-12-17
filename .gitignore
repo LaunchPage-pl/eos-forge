@@ -19,5 +19,5 @@ Thumbs.db
 .cache/
 coverage/
 
-# User-supplied guest images referenced by services/*.json
+# User-supplied guest images referenced by examples/*/config.json
 /images/

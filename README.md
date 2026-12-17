@@ -76,7 +76,11 @@ await vm.mount("display", document.querySelector("canvas"));
 await vm.run();
 ```
 
-Przykład działania bazowany na Windows:
+### Wizja (niezaimplementowana w v0.1)
+
+Poniższy diagram pokazuje docelowy scenariusz z systemem Windows. **Nie opisuje
+bieżącego stanu repo** — v0.1 uruchamia SeaBIOS i własne payloady testowe, a
+`firmware: "uefi"` jest odrzucane.
 
 ```mermaid
 
@@ -131,8 +135,9 @@ Zależność: https://github.com/portlandhodl/v86_64
 ## Architektura implementacji (v0.1)
 
 Pierwsza działająca wersja jest gotowa. Rdzeń C3 kompiluje się do WASM
-(`build/eos-forge.wasm`, domyślna ścieżka API), a warstwa JS jest dostępna przez
-`./eos.js` oraz `./js/eos.js`. Prawdziwą wirtualizację x86_64 zapewnia vendored
+(`build/eos-forge.wasm`, domyślna ścieżka API), a publicznym punktem wejścia JS
+jest `./eos.js` (cienki re-eksport implementacji z `./js/eos.js`, ustawiony też
+jako `main` w `package.json`). Prawdziwą wirtualizację x86_64 zapewnia vendored
 projekt [`v86_64`](https://github.com/portlandhodl/v86_64) — bez QEMU i bez
 własnego emulatora.
 
@@ -251,8 +256,9 @@ stateDiagram-v2
   gościa przez 9p w v86_64.
 - `config.filesystem` przyjmuje `basefs` + `baseurl` albo `proxy_url`.
 - `config.firmware` przyjmuje `auto`/`bios`. Wartość `uefi` jest **odrzucana**
-  przez walidator — v86_64 nie ma ścieżki bootu OVMF/UEFI, więc nie ma cichego
-  fallbacku do SeaBIOS.
+  przez walidator — vendored build nie dostarcza `OVMF.fd`, więc nie udajemy
+  wsparcia UEFI ani nie robimy cichego fallbacku do SeaBIOS. Fork
+  `portlandhodl/v86_64` nie deklaruje własnego wsparcia UEFI w README.
 
 ### Odwrotny CSM (RCSM64)
 

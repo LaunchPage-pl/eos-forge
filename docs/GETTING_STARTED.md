@@ -95,8 +95,10 @@ Przykładowy manifest i blob są w `tests/fixtures/fs/`.
 ### RCSM64 i UEFI
 
 `firmware: "bios"` (albo brak pola) wybiera SeaBIOS. Wartość
-`firmware: "uefi"` kończy się błędem walidacji — vendored v86_64 nie posiada
-OVMF/UEFI, więc nie ma cichego fallbacku do BIOS-u.
+`firmware: "uefi"` kończy się błędem walidacji — vendored build nie dostarcza
+firmware `OVMF.fd`, więc nie udajemy wsparcia ani nie robimy cichego fallbacku
+do BIOS-u. Fork `portlandhodl/v86_64` nie publikuje własnego wsparcia UEFI;
+starszy wniosek w upstream `copy/v86#263` pozostaje otwarty.
 
 RCSM64 nie zmienia firmware’u hosta. To shim w gościu: BIOS ładuje
 `lib/rcsm.c3l/guest/`, który przechodzi do trybu 64-bit, wystawia tabelę EFI 2.x
@@ -144,7 +146,7 @@ zamiast BIOS-int. Nie jest to prawdziwy system EFI — granice opisuje
 | `v86.wasm download error` | Uruchom `npm run assets`, aby odtworzyć vendored artefakty. |
 | Brak zdarzeń | Zarejestruj `vm.event(...)` przed `vm.run()`; wcześniejsze zdarzenia są buforowane w hoście. |
 | `eos.fs.read: filesystem is not available` | Dodaj `config.filesystem` i wywołuj `vm.fs.read()` po `vm.run()`. |
-| `firmware 'uefi' is not supported` | To oczekiwany błąd — v86_64 nie bootuje OVMF/UEFI. Użyj `firmware: "bios"`. |
+| `firmware 'uefi' is not supported` | To oczekiwany błąd — vendored build nie ma `OVMF.fd`. Użyj `firmware: "bios"`. |
 
 ## Dokumenty powiązane
 

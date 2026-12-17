@@ -123,9 +123,11 @@ klawisz `a` (`vm.sendText('a')`), żeby `ReadKeyStroke()` miał co obsłużyć.
 
 ## Co to nie jest
 
-- To **nie jest OVMF ani prawdziwe UEFI**. v86 (bazowy silnik v86_64) ma
-  otwarty issue [#263 – Support for UEFI BIOS](https://github.com/copy/v86/issues/263)
-  od 2018 r. i nie bootuje OVMF.
+- To **nie jest OVMF ani prawdziwe UEFI**. Vendored v86_64 dostarcza
+  `seabios.bin`/`vgabios.bin`, nie firmware `OVMF.fd`. W upstream `copy/v86`
+  issue [#263 – Support for UEFI BIOS](https://github.com/copy/v86/issues/263)
+  z 2018 r. opisuje nieudany boot OVMF i nadal jest otwarty. To uzasadnienie
+  naszej walidacji, nie oficjalna deklaracja README forkownia.
 - „OS” w teście to własny 64-bitowy payload z `lib/rcsm.c3l/guest/os.asm`, nie
   Windows ani Linux. Prawdziwy system EFI wymaga firmware OVMF, GOP, zmiennych
   Secure Boot i TPM 2.0 — tego v86_64 nie dostarcza.

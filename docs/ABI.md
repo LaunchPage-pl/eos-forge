@@ -116,14 +116,17 @@ Required: `version` (must be `1`), `name` (1..63 characters), `backend`
 two in 1..64 MiB. `boot_order` accepts `auto`, `floppy`, `cdrom` or `hdd`.
 Media types: `fda`, `fdb`, `cdrom`, `hda`, `hdb`, `bzimage`, `initrd`,
 `multiboot` (at most 8 entries). Unknown top-level keys emit a warning but do
-not fail validation.
+not fail validation. The optional `comment` string is explicitly accepted for
+human notes in example configs and produces no warning.
 
 ### Firmware selection
 
 `firmware` accepts `auto` (default) or `bios`, both of which select the
 SeaBIOS-compatible path used by v86_64. The value `uefi` is **rejected during
-validation** with an explicit error: the vendored v86_64 has no OVMF/UEFI boot
-path, so EOS Forge does not pretend to support it. Adding real UEFI would
+validation** with an explicit error: the vendored build ships SeaBIOS/VGABIOS
+and no `OVMF.fd`, so EOS Forge does not pretend to support it. The upstream
+`copy/v86` UEFI request is issue #263 (open since 2018); the
+`portlandhodl/v86_64` README does not claim UEFI support. Adding real UEFI would
 require an emulator/firmware that can boot OVMF.
 
 ### Filesystem bridge (v86_64 9p)

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { eos, EVENT } from '../js/eos.js';
+import { eos, EVENT } from '../eos.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ENGINE = path.join(ROOT, 'build', 'eos-forge.wasm');

@@ -31,7 +31,8 @@ a build tool and is not redistributed in this repository.
 ## Guest images
 
 Guest operating systems and installation media are **not** included. The
-`services/*.json` configs refer to user-supplied ISO files under `images/`.
+`examples/*/config.json` configs refer to user-supplied ISO files under
+`images/`.
 The tiny test floppy in `tests/fixtures/boot.flp` is assembled from
 `tests/fixtures/boot.asm` (NASM) and contains only a real-mode boot sector
 written for this project; it contains no third-party code. The RCSM64 demo
