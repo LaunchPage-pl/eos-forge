@@ -15,6 +15,7 @@ const VGA_BIOS = path.join(ROOT, 'vendor', 'v86_64', 'bios', 'vgabios.bin');
 const FLOPPY_PATH = fileURLToPath(new URL('./fixtures/boot.flp', import.meta.url));
 const FS_BASEFS = path.join(ROOT, 'tests', 'fixtures', 'fs', 'basefs.json');
 const FS_FILES = path.join(ROOT, 'tests', 'fixtures', 'fs', 'files');
+const EFI_CONFIG = path.join(ROOT, 'examples', 'efi', 'config.json');
 
 // Keep in sync with the `message` label in tests/fixtures/boot.asm.
 const BOOT_TEXT = 'EOS FORGE BOOT OK\r\n';
@@ -132,6 +133,20 @@ test('real v86_64 boots a guest and forwards serial output as events', { timeout
 		await vm.stop();
 		await vm.destroy();
 	});
+});
+
+test('EFI Shell example reports the RCSM capability gate', async () => {
+	const vm = await eos.load({ config: EFI_CONFIG, engine: ENGINE, glue: GLUE });
+	try {
+		// ShellX64.EFI needs real OVMF/UEFI. The example config uses BIOS and
+		// the v86_64 capability template honestly reports the shell as absent.
+		assert.equal(vm.rcsm.caps & RCSM_CAP.OVMF_FIRMWARE, 0);
+		assert.equal(vm.rcsm.caps & RCSM_CAP.BIOS_DISK, RCSM_CAP.BIOS_DISK);
+		assert.equal(vm.rcsm.windows11Ready, false);
+		assert.equal(vm.rcsm.statusName(3), 'EFI_UNSUPPORTED');
+	} finally {
+		await vm.destroy();
+	}
 });
 
 test('UEFI firmware is rejected instead of silently falling back to BIOS', async () => {

@@ -84,6 +84,15 @@ hypervisor z OVMF i wirtualnym TPM); tego repozytorium nie rozszerzamy o QEMU.
 Szablon `RcsmBackendKind.OVMF_FULL` opisuje docelową macierz możliwości, nie
 implementację. Służy do testów bramki i do dokumentowania, czego brakuje.
 
+## Przykład w przeglądarce
+
+`examples/efi/index.html` (URL `http://127.0.0.1:8080/examples/efi/`) bootuje
+tego samego gościa co `examples/basic/` i wypisuje `vm.rcsm`: obecne bity,
+`windows11Ready` oraz nazwę statusu `EFI_UNSUPPORTED`. Pokazuje też, że
+`ShellX64.EFI` nie jest uruchamiany — do prawdziwego EFI Shell potrzebny jest
+OVMF/UEFI, którego v86_64 nie posiada. `npm run debug` otwiera ten przykład i
+drukuje oba adresy.
+
 ## Budowa i testy
 
 `lib/rcsm.c3l` jest podłączone przez `dependency-search-paths` i `dependencies`

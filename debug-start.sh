@@ -28,16 +28,19 @@ fi
 echo "== assembling NASM boot fixture =="
 bash tests/fixtures/build-boot-floppy.sh
 
-URL="http://${HOST}:${PORT}/examples/basic/index.html"
+URL_BASIC="http://${HOST}:${PORT}/examples/basic/index.html"
+URL_EFI="http://${HOST}:${PORT}/examples/efi/"
 echo
-echo "EOS Forge debug server: $URL"
-echo "Config:  examples/basic/config.json"
+echo "EOS Forge debug server:"
+echo "  basic: $URL_BASIC"
+echo "  EFI/RCSM: $URL_EFI"
+echo "Configs: examples/basic/config.json, examples/efi/config.json"
 echo "Engine:  build/eos-forge.wasm"
 echo "Backend: vendor/v86_64/libv86.mjs + v86.wasm"
 echo "Press Ctrl+C to stop."
 
 if [[ "$OPEN_BROWSER" == "1" ]] && command -v xdg-open >/dev/null 2>&1; then
-	xdg-open "$URL" >/dev/null 2>&1 &
+	xdg-open "$URL_EFI" >/dev/null 2>&1 &
 fi
 
 if command -v python3 >/dev/null 2>&1; then

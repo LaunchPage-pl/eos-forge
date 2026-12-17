@@ -93,8 +93,8 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
 | `js/eos.js` | JavaScript host API matching the README |
 | `js/v86-backend.js` | v86_64 vtable adapter; no emulator logic |
 | `vendor/v86_64/` | pinned v86_64 WASM, BIOS images, JS bundle and licenses |
-| `services/` | example service configs from the README |
 | `examples/basic/` | runnable browser demo with a real boot floppy |
+| `examples/efi/` | browser demo reporting the RCSM gate for `ShellX64.EFI` |
 | `tests/` | Host tests and NASM guest fixture (`boot.asm` → `boot.flp`) |
 | `scripts/` | reproducible build, asset fetch and test scripts |
 | `docs/ABI.md` | stable WASM ABI and config schema |

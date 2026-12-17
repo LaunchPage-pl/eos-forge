@@ -69,8 +69,7 @@ konfiguracyjnego. Pełny schemat: [ABI.md](ABI.md#config-schema).
 Gotowe konfiguracje:
 
 - `examples/basic/config.json` — samowystarczalny test NASM,
-- `services/linux-x64.json` — wymaga `images/linux.iso`,
-- `services/windows-inf03.json` — wymaga `images/windows-inf03.iso`.
+- `examples/efi/config.json` — ten sam gość z raportem RCSM dla `ShellX64.EFI`.
 
 ### Odczyt filesystemu z JS
 
@@ -108,6 +107,10 @@ EOS FORGE BOOT OK
 
 To ten sam komunikat, który jest zdefiniowany w `tests/fixtures/boot.asm`.
 Test integracyjny sprawdza go przez zdarzenia `serial`.
+
+Przykład `http://127.0.0.1:8080/examples/efi/` dodatkowo wypisuje możliwości
+`vm.rcsm` i informację, że `ShellX64.EFI` nie zostanie uruchomiony: v86_64 nie
+ma OVMF/UEFI. Jest to jawny raport zamiast udawanego EFI Shell.
 
 ## Rozwiązywanie problemów
 

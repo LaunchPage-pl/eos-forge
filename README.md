@@ -56,7 +56,7 @@ Docelowe uruchamianie:
 import { eos } from './eos.js'
 
 const vm = await eos.load({
-    config: "./services/windows-inf03.json",
+    config: "./examples/basic/config.json",
     engine: "./build/eos-forge.wasm"
 });
 
@@ -276,7 +276,9 @@ npm run debug      # serwer HTTP przykładu
 ```
 
 Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` wypisuje
-`EOS FORGE BOOT OK` na VGA i przez emulowany COM1.
+`EOS FORGE BOOT OK` na VGA i przez emulowany COM1. Przykład
+`http://127.0.0.1:8080/examples/efi/` bootstrapuje ten sam gościa i pokazuje
+macierz RCSM: `ShellX64.EFI` wymaga OVMF/UEFI, którego v86_64 nie ma.
 
 ### Dokumentacja
 
