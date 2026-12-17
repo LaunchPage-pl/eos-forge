@@ -10,19 +10,9 @@ HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8080}"
 OPEN_BROWSER="${OPEN_BROWSER:-1}"
 
-# Windows npm invokes Bash with a Windows PATH that misses Linux/Node tools.
+# Windows npm invokes Bash with a Windows PATH that misses Linux tools.
 if ! command -v c3c >/dev/null 2>&1 && [[ -x "$HOME/.c3/c3c" ]]; then
 	export PATH="$HOME/.c3:$PATH"
-fi
-NODE_BIN="$(command -v node || true)"
-if [[ -z "$NODE_BIN" ]]; then
-	for candidate in "/mnt/c/Program Files/nodejs/node.exe" "/mnt/c/Program Files (x86)/nodejs/node.exe"; do
-		if [[ -x "$candidate" ]]; then NODE_BIN="$candidate"; break; fi
-	done
-fi
-if [[ -z "$NODE_BIN" ]]; then
-	echo "error: node not found" >&2
-	exit 1
 fi
 
 if [[ -f /home/iskra/emsdk/emsdk_env.sh ]]; then
@@ -35,10 +25,8 @@ if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
 	bash scripts/build.sh
 fi
 
-if [[ ! -s tests/fixtures/boot.flp ]]; then
-	echo "== generating boot floppy fixture =="
-	"$NODE_BIN" tests/fixtures/make-boot-floppy.mjs
-fi
+echo "== assembling NASM boot fixture =="
+bash tests/fixtures/build-boot-floppy.sh
 
 URL="http://${HOST}:${PORT}/examples/basic/index.html"
 echo

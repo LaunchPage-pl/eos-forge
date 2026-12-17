@@ -6,13 +6,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { eos, EVENT } from '../js/eos.js';
-import { BOOT_TEXT, FLOPPY_PATH } from './fixtures/make-boot-floppy.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ENGINE = path.join(ROOT, 'build', 'eos-forge.wasm');
 const GLUE = path.join(ROOT, 'build', 'eos-forge.cjs');
 const BIOS = path.join(ROOT, 'vendor', 'v86_64', 'bios', 'seabios.bin');
 const VGA_BIOS = path.join(ROOT, 'vendor', 'v86_64', 'bios', 'vgabios.bin');
+const FLOPPY_PATH = fileURLToPath(new URL('./fixtures/boot.flp', import.meta.url));
+
+// Keep in sync with the `message` label in tests/fixtures/boot.asm.
+const BOOT_TEXT = 'EOS FORGE BOOT OK\r\n';
 
 // Mirrors the ordinals of MachineState in src/types.c3.
 const STATE = Object.freeze({ NEW: 0, READY: 1, RUNNING: 2, PAUSED: 3, STOPPED: 4, ERROR: 5 });

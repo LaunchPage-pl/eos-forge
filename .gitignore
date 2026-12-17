@@ -1,2 +1,23 @@
-build/
-out/
+# Build output
+/build/
+/out/
+
+# Generated guest fixture (assembled from tests/fixtures/boot.asm)
+/tests/fixtures/boot.flp
+/tests/fixtures/*.bin
+
+# Dependencies and package manager output
+/node_modules/
+
+# Logs, temporary files and editor/OS leftovers
+*.log
+*.tmp
+*.temp
+*~
+.DS_Store
+Thumbs.db
+.cache/
+coverage/
+
+# User-supplied guest images referenced by services/*.json
+/images/
