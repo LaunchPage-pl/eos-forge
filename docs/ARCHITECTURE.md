@@ -16,6 +16,7 @@ flowchart LR
     subgraph HOST["Host API — JavaScript"]
         ENTRY["eos.js<br/>load / event / mount / run"]
         ADAPTER["v86-backend.js<br/>adapter vtable"]
+        FSAPI["vm.fs<br/>read / readText"]
         DOM["Canvas + klawiatura + mysz"]
     end
 
@@ -25,6 +26,7 @@ flowchart LR
         MACHINE["machine.c3<br/>cykl życia"]
         BACKEND["backend.c3<br/>rejestr backendów"]
         EVENTS["events.c3<br/>kolejka zdarzeń"]
+        RCSM["lib/rcsm.c3l<br/>model odwrotnego CSM"]
     end
 
     subgraph VENDOR["v86_64 — zależność vendored"]
@@ -36,6 +38,7 @@ flowchart LR
     subgraph GUEST["Środowisko gościa"]
         FLOPPY["boot.asm → boot.flp"]
         ISO["ISO Linux / Windows"]
+        FS9P["9p filesystem<br/>basefs + baseurl"]
     end
 
     APP --> ENTRY
@@ -45,6 +48,8 @@ flowchart LR
     ABI --> MACHINE
     MACHINE --> BACKEND
     MACHINE --> EVENTS
+    ENTRY -->|"eos_rcsm_*"| RCSM
+    RCSM -. "vm.rcsm" .-> ENTRY
     ENTRY --> ADAPTER
     ADAPTER -->|"eos_backend_register + vtable"| ABI
     ADAPTER --> LIB
@@ -52,7 +57,9 @@ flowchart LR
     BIOS --> LIB
     FLOPPY --> LIB
     ISO --> LIB
+    FS9P --> LIB
     DOM --> ENTRY
+    FSAPI -. "9p read_file()" .-> LIB
     EVENTS -. "eos_event_pop()" .-> ENTRY
     ENTRY -. "callbacki zdarzeń" .-> APP
 
@@ -62,10 +69,10 @@ flowchart LR
     classDef guest fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
     classDef user fill:#eceff1,stroke:#455a64,color:#263238
 
-    class ABI,CONFIG,MACHINE,BACKEND,EVENTS core
-    class ENTRY,ADAPTER,DOM host
+    class ABI,CONFIG,MACHINE,BACKEND,EVENTS,RCSM core
+    class ENTRY,ADAPTER,FSAPI,DOM host
     class LIB,WASM,BIOS vendor
-    class FLOPPY,ISO guest
+    class FLOPPY,ISO,FS9P guest
     class APP,BROWSER user
 ```
 
@@ -152,5 +159,14 @@ flowchart LR
   emulatora ani nie używa QEMU.
 - **Kolejka zdarzeń** rozprzęga szybkie zdarzenia emulatora od callbacków JS,
   więc zdarzenia z `load()` nie giną przed zarejestrowaniem listenerów.
+- **UEFI nie jest udawane** — v86_64 ładuje tylko SeaBIOS/Bochs BIOS. Pole
+  `firmware: "uefi"` jest odrzucane przez walidator zamiast powodować cichy
+  fallback do BIOS-u.
+- **RCSM jest modelem interfejsu, nie firmwarem** — biblioteka C3 opisuje
+  usługi i możliwości odwrotnego CSM, ale nie zastępuje OVMF, GOP, Secure Boot
+  ani TPM 2.0. Szczegóły w [RCSM.md](RCSM.md).
 
-Zobacz też: [IMPLEMENTATION.md](IMPLEMENTATION.md), [GETTING_STARTED.md](GETTING_STARTED.md), [ABI.md](ABI.md).
+Odczyt filesystemu gościa idzie przez `vm.fs.read()` / `vm.fs.readText()` do
+9p w v86_64; szczegóły w [ABI.md](ABI.md#filesystem-bridge-v86_64-9p).
+
+Zobacz też: [IMPLEMENTATION.md](IMPLEMENTATION.md), [GETTING_STARTED.md](GETTING_STARTED.md), [ABI.md](ABI.md), [RCSM.md](RCSM.md).

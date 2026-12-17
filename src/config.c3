@@ -49,7 +49,8 @@ fn bool known_key(String key)
 {
 	return key == "version" || key == "name" || key == "backend" || key == "memory"
 		|| key == "vga_memory" || key == "bios" || key == "vga_bios" || key == "media"
-		|| key == "devices" || key == "display" || key == "boot_order" || key == "comment";
+		|| key == "devices" || key == "display" || key == "boot_order" || key == "firmware"
+		|| key == "filesystem" || key == "bzimage_initrd_from_filesystem" || key == "comment";
 }
 
 fn bool validate_media(Object* root, Config* config, char* err, int err_len)
@@ -93,6 +94,78 @@ fn bool validate_media(Object* root, Config* config, char* err, int err_len)
 			return false;
 		}
 		config.media_count++;
+	}
+	return true;
+}
+
+fn bool validate_firmware(Object* root, Config* config, char* err, int err_len)
+{
+	String? firmware = root.get_string("firmware");
+	if (catch firmware)
+	{
+		config.firmware = (int)FirmwareKind.AUTO;
+		return true;
+	}
+	if (firmware == "auto" || firmware == "bios")
+	{
+		config.firmware = (int)FirmwareKind.BIOS;
+		return true;
+	}
+	if (firmware == "uefi")
+	{
+		set_error(err, err_len, "config: firmware 'uefi' is not supported by the v86_64 backend");
+		return false;
+	}
+	set_error(err, err_len, "config: firmware must be auto, bios or uefi");
+	return false;
+}
+
+fn bool validate_filesystem(Object* root, Config* config, char* err, int err_len)
+{
+	config.filesystem_kind = 0;
+	config.bzimage_initrd_from_filesystem = false;
+
+	Object*? fs = root.get("filesystem");
+	if (catch fs)
+	{
+		// Optional section; defaults above.
+	}
+	else
+	{
+		if (!fs.is_map())
+		{
+			set_error(err, err_len, "config: 'filesystem' must be an object");
+			return false;
+		}
+
+		String? basefs = fs.get_string("basefs");
+		bool has_basefs = true;
+		if (catch basefs) has_basefs = false;
+		String? baseurl = fs.get_string("baseurl");
+		bool has_baseurl = true;
+		if (catch baseurl) has_baseurl = false;
+		String? proxy = fs.get_string("proxy_url");
+		bool has_proxy = true;
+		if (catch proxy) has_proxy = false;
+
+		if (has_basefs != has_baseurl)
+		{
+			set_error(err, err_len, "config: filesystem.basefs and filesystem.baseurl must be set together");
+			return false;
+		}
+		if (has_basefs == has_proxy)
+		{
+			set_error(err, err_len, "config: filesystem needs either basefs+baseurl or proxy_url");
+			return false;
+		}
+		config.filesystem_kind = has_basefs ? 1 : 2;
+	}
+
+	config.bzimage_initrd_from_filesystem = get_optional_bool(root, "bzimage_initrd_from_filesystem", false);
+	if (config.bzimage_initrd_from_filesystem && config.filesystem_kind != 1)
+	{
+		set_error(err, err_len, "config: bzimage_initrd_from_filesystem requires filesystem.basefs");
+		return false;
 	}
 	return true;
 }
@@ -259,6 +332,8 @@ fn bool parse_config(char* json, int len, char* err, int err_len, Config* out)
 	}
 
 	if (!validate_media(root, out, err, err_len)) return false;
+	if (!validate_firmware(root, out, err, err_len)) return false;
+	if (!validate_filesystem(root, out, err, err_len)) return false;
 
 	root.@each_entry(; String key, Object* value)
 	{
@@ -294,4 +369,28 @@ fn void config_rejects_bad_input() @test
 	assert(!parse_config(bad_memory.ptr, (int)bad_memory.len, err[0:256].ptr, 256, &config));
 	String missing_bios = "{\"version\":1,\"name\":\"t\",\"backend\":\"x86_64\",\"memory\":33554432}";
 	assert(!parse_config(missing_bios.ptr, (int)missing_bios.len, err[0:256].ptr, 256, &config));
+}
+
+fn void config_rejects_uefi_firmware() @test
+{
+	Config config;
+	char[256] err;
+	String json = "{\"version\":1,\"name\":\"t\",\"backend\":\"null\",\"memory\":33554432,\"firmware\":\"uefi\"}";
+	assert(!parse_config(json.ptr, (int)json.len, err[0:256].ptr, 256, &config));
+	assert(err[0] != 0);
+}
+
+fn void config_validates_filesystem_bridge() @test
+{
+	Config config;
+	char[256] err;
+	String json = "{\"version\":1,\"name\":\"t\",\"backend\":\"x86_64\",\"memory\":33554432,\"bios\":\"bios.bin\",\"vga_bios\":\"vga.bin\",\"filesystem\":{\"basefs\":\"basefs.json\",\"baseurl\":\"files\"},\"bzimage_initrd_from_filesystem\":true}";
+	assert(parse_config(json.ptr, (int)json.len, err[0:256].ptr, 256, &config));
+	assert(config.filesystem_kind == 1);
+	assert(config.bzimage_initrd_from_filesystem);
+
+	String proxy = "{\"version\":1,\"name\":\"t\",\"backend\":\"x86_64\",\"memory\":33554432,\"bios\":\"bios.bin\",\"vga_bios\":\"vga.bin\",\"filesystem\":{\"proxy_url\":\"ws://localhost:9000\"}}";
+	assert(parse_config(proxy.ptr, (int)proxy.len, err[0:256].ptr, 256, &config));
+	assert(config.filesystem_kind == 2);
+	assert(!config.bzimage_initrd_from_filesystem);
 }

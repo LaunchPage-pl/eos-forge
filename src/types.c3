@@ -33,6 +33,13 @@ enum BackendKind
 	NULL,
 }
 
+enum FirmwareKind
+{
+	AUTO,
+	BIOS,
+	UEFI,
+}
+
 const int MAX_NAME_LEN = 64;
 const int MAX_MACHINES = 8;
 const int MAX_BACKENDS = 4;
@@ -54,6 +61,9 @@ struct Config
 	int display_depth;
 	int media_count;
 	int boot_order; // 0 auto, 1 floppy, 2 cdrom, 3 hdd
+	int firmware; // FirmwareKind; UEFI is currently rejected
+	int filesystem_kind; // 0 none, 1 basefs+baseurl, 2 proxy_url
+	bool bzimage_initrd_from_filesystem;
 }
 
 struct Event

@@ -38,6 +38,19 @@ async function makeEmulatorOptions(state) {
 		if (media.async) image.async = true;
 		options[media.type] = image;
 	}
+
+	// v86_64 exposes its 9p filesystem as `options.filesystem`. The core
+	// validator accepts either basefs+baseurl or a proxy_url (host-injected).
+	if (config.filesystem) {
+		const fs = {};
+		if (config.filesystem.basefs) fs.basefs = await state.resolve(config.filesystem.basefs);
+		if (config.filesystem.baseurl) fs.baseurl = await state.resolve(config.filesystem.baseurl);
+		if (config.filesystem.proxy_url) fs.proxy_url = config.filesystem.proxy_url;
+		options.filesystem = fs;
+	}
+	if (config.bzimage_initrd_from_filesystem) {
+		options.bzimage_initrd_from_filesystem = true;
+	}
 	return options;
 }
 

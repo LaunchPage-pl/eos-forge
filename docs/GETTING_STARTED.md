@@ -72,6 +72,32 @@ Gotowe konfiguracje:
 - `services/linux-x64.json` — wymaga `images/linux.iso`,
 - `services/windows-inf03.json` — wymaga `images/windows-inf03.iso`.
 
+### Odczyt filesystemu z JS
+
+Włącz 9p w konfiguracji:
+
+```json
+"filesystem": {
+  "basefs": "fs/basefs.json",
+  "baseurl": "fs/files"
+}
+```
+
+Po `vm.run()` można czytać pliki gościa:
+
+```js
+const data = await vm.fs.read('/hello.txt')       // Uint8Array
+const text = await vm.fs.readText('/hello.txt')   // string
+```
+
+Przykładowy manifest i blob są w `tests/fixtures/fs/`.
+
+### UEFI
+
+`firmware: "bios"` (albo brak pola) wybiera SeaBIOS. Wartość
+`firmware: "uefi"` kończy się błędem walidacji — vendored v86_64 nie posiada
+OVMF/UEFI, więc nie ma cichego fallbacku do BIOS-u.
+
 ## Co powinieneś zobaczyć
 
 Po uruchomieniu przykładu `examples/basic/` w konsoli i na buforze VGA pojawi się:
@@ -92,6 +118,8 @@ Test integracyjny sprawdza go przez zdarzenia `serial`.
 | `boot.flp missing` | Uruchom `npm run fixture`. Plik jest generowany i ignorowany przez Git. |
 | `v86.wasm download error` | Uruchom `npm run assets`, aby odtworzyć vendored artefakty. |
 | Brak zdarzeń | Zarejestruj `vm.event(...)` przed `vm.run()`; wcześniejsze zdarzenia są buforowane w hoście. |
+| `eos.fs.read: filesystem is not available` | Dodaj `config.filesystem` i wywołuj `vm.fs.read()` po `vm.run()`. |
+| `firmware 'uefi' is not supported` | To oczekiwany błąd — v86_64 nie bootuje OVMF/UEFI. Użyj `firmware: "bios"`. |
 
 ## Dokumenty powiązane
 

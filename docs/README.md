@@ -6,11 +6,12 @@ flowchart TB
     INDEX --> START["GETTING_STARTED.md<br/>build, test, debug"]
     INDEX --> IMPL["IMPLEMENTATION.md<br/>zakres wersji v0.1"]
     INDEX --> ABI["ABI.md<br/>WASM, zdarzenia, config"]
+    INDEX --> RCSM["RCSM.md<br/>odwrotny CSM w C3"]
     INDEX --> LIC["LICENSES.md<br/>v86_64 i build tools"]
 
     classDef doc fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
     class INDEX doc
-    class ARCH,START,IMPL,ABI,LIC doc
+    class ARCH,START,IMPL,ABI,RCSM,LIC doc
 ```
 
 | Dokument | Zawartość |
@@ -19,4 +20,5 @@ flowchart TB
 | [GETTING_STARTED.md](GETTING_STARTED.md) | Build, testy, przykład przeglądarkowy, troubleshooting. |
 | [IMPLEMENTATION.md](IMPLEMENTATION.md) | Status implementacji, struktura katalogów, ograniczenia. |
 | [ABI.md](ABI.md) | Eksporty WASM, kody zdarzeń, vtable backendu, schemat JSON. |
+| [RCSM.md](RCSM.md) | Biblioteka C3 `lib/rcsm.c3l`: odwrotny CSM, możliwości, ograniczenia. |
 | [LICENSES.md](LICENSES.md) | Licencje vendored artefaktów i narzędzi build-time. |

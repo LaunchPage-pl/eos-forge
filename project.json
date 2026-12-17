@@ -3,6 +3,8 @@
   "warnings": [ "no-unused" ],
   "version": "0.1.0",
   "sources": [ "src/**" ],
+  "dependency-search-paths": [ "lib" ],
+  "dependencies": [ "rcsm" ],
   "build-dir": "build",
   "output": "build",
   "targets": {
@@ -21,7 +23,8 @@
     },
     "eos-forge-native": {
       "type": "executable",
-      "target": "linux-x64"
+      "target": "linux-x64",
+      "test-sources": [ "tests/rcsm.test.c3" ]
     }
   },
   "cpu": "generic",

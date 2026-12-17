@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { eos, EVENT } from '../js/eos.js';
+import { eos, EVENT, RCSM_CAP } from '../js/eos.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ENGINE = path.join(ROOT, 'build', 'eos-forge.wasm');
@@ -13,9 +13,13 @@ const GLUE = path.join(ROOT, 'build', 'eos-forge.cjs');
 const BIOS = path.join(ROOT, 'vendor', 'v86_64', 'bios', 'seabios.bin');
 const VGA_BIOS = path.join(ROOT, 'vendor', 'v86_64', 'bios', 'vgabios.bin');
 const FLOPPY_PATH = fileURLToPath(new URL('./fixtures/boot.flp', import.meta.url));
+const FS_BASEFS = path.join(ROOT, 'tests', 'fixtures', 'fs', 'basefs.json');
+const FS_FILES = path.join(ROOT, 'tests', 'fixtures', 'fs', 'files');
 
 // Keep in sync with the `message` label in tests/fixtures/boot.asm.
 const BOOT_TEXT = 'EOS FORGE BOOT OK\r\n';
+// Keep in sync with tests/fixtures/fs/basefs.json.
+const FS_TEXT = 'EOS-FS-OK\n';
 
 // Mirrors the ordinals of MachineState in src/types.c3.
 const STATE = Object.freeze({ NEW: 0, READY: 1, RUNNING: 2, PAUSED: 3, STOPPED: 4, ERROR: 5 });
@@ -60,6 +64,13 @@ test('null backend covers config, events and machine lifecycle', { timeout: 1500
 		vm.event('display', (event) => displays.push(event.msg));
 
 		assert.equal(vm.state(), STATE.READY);
+		// The reverse-CSM model reports real capabilities only: v86_64 has BIOS
+		// and 9p, but no OVMF/GOP/Secure Boot/TPM/runtime services.
+		assert.equal(vm.rcsm.caps & RCSM_CAP.BIOS_DISK, RCSM_CAP.BIOS_DISK);
+		assert.equal(vm.rcsm.caps & RCSM_CAP.FS9P, RCSM_CAP.FS9P);
+		assert.equal(vm.rcsm.caps & RCSM_CAP.OVMF_FIRMWARE, 0);
+		assert.equal(vm.rcsm.windows11Ready, false);
+		assert.equal(vm.rcsm.statusName(3), 'EFI_UNSUPPORTED');
 		assert.equal(await vm.mount('display'), vm);
 		assert.equal(displays.length, 1);
 		assert.ok(warnings.some((message) => message.includes('unknown configuration key')));
@@ -119,6 +130,58 @@ test('real v86_64 boots a guest and forwards serial output as events', { timeout
 		assert.deepEqual(errors, []);
 
 		await vm.stop();
+		await vm.destroy();
+	});
+});
+
+test('UEFI firmware is rejected instead of silently falling back to BIOS', async () => {
+	const config = {
+		version: 1,
+		name: 'uefi-test',
+		backend: 'x86_64',
+		memory: 64 * 1024 * 1024,
+		bios: BIOS,
+		vga_bios: VGA_BIOS,
+		firmware: 'uefi',
+	};
+
+	await withConfig(config, async (configPath) => {
+		await assert.rejects(
+			() => eos.load({ config: configPath, engine: ENGINE, glue: GLUE }),
+			/not supported/i,
+		);
+	});
+});
+
+test('JavaScript reads guest filesystem files through v86_64 9p', { timeout: 30000 }, async () => {
+	const config = {
+		version: 1,
+		name: 'fs-test',
+		backend: 'x86_64',
+		memory: 64 * 1024 * 1024,
+		vga_memory: 4 * 1024 * 1024,
+		bios: BIOS,
+		vga_bios: VGA_BIOS,
+		boot_order: 'floppy',
+		media: [{ type: 'fda', url: FLOPPY_PATH }],
+		filesystem: { basefs: FS_BASEFS, baseurl: FS_FILES },
+	};
+
+	await withConfig(config, async (configPath) => {
+		const errors = [];
+		const vm = await eos.load({ config: configPath, engine: ENGINE, glue: GLUE });
+		vm.event('error', (event) => errors.push(event.msg));
+
+		await vm.mount('display');
+		await vm.run();
+
+		assert.equal(await vm.fs.readText('/hello.txt'), FS_TEXT);
+		assert.deepEqual(
+			Array.from(await vm.fs.read('/hello.txt')),
+			Array.from(new TextEncoder().encode(FS_TEXT)),
+		);
+		assert.deepEqual(errors, []);
+
 		await vm.destroy();
 	});
 });

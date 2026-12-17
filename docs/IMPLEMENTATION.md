@@ -1,6 +1,6 @@
 # EOS Forge implementation (v0.1)
 
-Dokumenty powiązane: [indeks dokumentacji](README.md), [architektura i diagramy](ARCHITECTURE.md), [szybki start](GETTING_STARTED.md), [ABI](ABI.md), [licencje](LICENSES.md).
+Dokumenty powiązane: [indeks dokumentacji](README.md), [architektura i diagramy](ARCHITECTURE.md), [szybki start](GETTING_STARTED.md), [ABI](ABI.md), [RCSM](RCSM.md), [licencje](LICENSES.md).
 
 ## Architecture
 
@@ -34,6 +34,15 @@ binary is used by this repository.
   `input`, `backend`, `serial`).
 - The v86_64 backend boots real guest images, attaches serial output to
   `serial` events and wires keyboard input through the core.
+- The JS host reads the guest's 9p filesystem with `vm.fs.read()` and
+  `vm.fs.readText()`; the C3 validator accepts `filesystem.basefs`/`baseurl`
+  or `proxy_url` configs.
+- `firmware: "bios"` selects the SeaBIOS path. `firmware: "uefi"` is rejected
+  explicitly because v86_64 has no OVMF/UEFI boot support.
+- `lib/rcsm.c3l` provides a C3 model of the reverse-CSM firmware interface
+  (statuses, GUIDs, memory map, protocols, Boot/Runtime Services, boot stages).
+  The C3 core exports `eos_rcsm_*` and the JS host exposes `vm.rcsm` with honest
+  capability bits; `windows11Ready` is `false` for v86_64.
 - A real boot-sector guest is written in NASM (`tests/fixtures/boot.asm`) and
   assembled into `boot.flp` by `tests/fixtures/build-boot-floppy.sh`. It is used
   by both the Node integration test and the browser example.
@@ -79,6 +88,7 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
 | Path | Purpose |
 | --- | --- |
 | `src/` | C3 core and exported C ABI |
+| `lib/rcsm.c3l/` | C3 source library: reverse-CSM firmware interface model |
 | `eos.js` | Root re-export so `import { eos } from './eos.js'` works |
 | `js/eos.js` | JavaScript host API matching the README |
 | `js/v86-backend.js` | v86_64 vtable adapter; no emulator logic |
@@ -98,6 +108,11 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
   expect user-supplied ISO files under `images/`.
 - v86_64 currently targets x86_64 guests only; architectures mentioned in the
   README diagram are not implemented in this version.
+- UEFI/OVMF boot is unavailable in v86_64. `firmware: "uefi"` fails validation
+  instead of silently switching to BIOS.
+- RCSM is a host-side interface model, not a guest firmware image. The v86_64
+  backend lacks GOP, Secure Boot variables, TPM 2.0, runtime services and ACPI,
+  so it cannot boot Windows 11; see [RCSM.md](RCSM.md).
 - Networking, audio, VirtIO GPU and save/restore are not exposed by the host
   API yet. Serial output, VGA display and keyboard/mouse basics are.
 - The C3 core is a small fixed-size engine (8 machines, 4 backends, 128 queued

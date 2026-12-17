@@ -245,6 +245,27 @@ stateDiagram-v2
     READY --> [*]: destroy
 ```
 
+### Filesystem i firmware
+
+- `vm.fs.read(path)` oraz `vm.fs.readText(path)` czytają pliki z filesystemu
+  gościa przez 9p w v86_64.
+- `config.filesystem` przyjmuje `basefs` + `baseurl` albo `proxy_url`.
+- `config.firmware` przyjmuje `auto`/`bios`. Wartość `uefi` jest **odrzucana**
+  przez walidator — v86_64 nie ma ścieżki bootu OVMF/UEFI, więc nie ma cichego
+  fallbacku do SeaBIOS.
+
+### Odwrotny CSM (RCSM)
+
+- `lib/rcsm.c3l` to biblioteka C3 modelująca interfejs firmware odwrotnego CSM:
+  statusy/GUID-y, mapę pamięci, protokoły, tabele Boot/Runtime Services oraz
+  maszynę stanów bootu w stylu DUET. Jest to model host-side w core C3/WASM,
+  nie OVMF i nie kod gościa.
+- `vm.rcsm.caps` raportuje realne możliwości v86_64 (BIOS + 9p); brakujące
+  funkcje (OVMF, GOP, Secure Boot, TPM 2.0, runtime services, ACPI) są
+  oznaczane jako nieobecne, a `vm.rcsm.windows11Ready` zwraca `false`.
+- Szczegóły: [docs/RCSM.md](docs/RCSM.md). Nie deklarujemy obsługi UEFI ani
+  Windows 11 bez prawdziwego backendu firmware.
+
 ### Szybki start
 
 ```bash
@@ -266,4 +287,5 @@ Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` wypisuje
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build, testy, debug i rozwiązywanie problemów. |
 | [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | Zakres wersji v0.1 i struktura repo. |
 | [docs/ABI.md](docs/ABI.md) | Kontrakt WASM, zdarzenia i schemat konfiguracji. |
+| [docs/RCSM.md](docs/RCSM.md) | Odwrotny CSM w C3: możliwości, API i ograniczenia. |
 | [docs/LICENSES.md](docs/LICENSES.md) | Licencje zależności i narzędzi build-time. |
