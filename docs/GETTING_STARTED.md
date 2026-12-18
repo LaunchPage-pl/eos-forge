@@ -9,6 +9,46 @@ npm test           # Node integracyjne testy
 npm run debug      # build + fixture + serwer HTTP przykładu
 ```
 
+## Jak odpalić na Windowsie (WSL + Git Bash)
+
+Kompilacja WASM idzie na WSL (potrzebny `c3c` + `emcc`), a serwer HTTP możesz odpalić na Windowsie.
+
+1. **Pobierz zmiany** (w katalogu repo):
+   ```powershell
+   git pull
+   ```
+
+2. **Zbuduj WASM** (WSL, katalog repo):
+   ```bash
+   npm run build
+   ```
+   Wymaga: C3C (`~/.c3/c3c`) i Emscripten (`emcc` na PATH). `scripts/build.sh` sam doda `~/.c3` do PATH.
+
+3. **Pobierz artefakty QEMU WASM** (raz, wymaga Docker + sieć):
+   ```bash
+   npm run qemu-assets
+   ```
+   Pliki trafią do `vendor/qemu_wasm/` (nie są commitowane).
+
+4. **Przygotuj obraz gościa** — ustaw w `examples/basic/config.json` ścieżkę `media[0].url` do swojego obrazu (np. `../../images/linux.iso`) i włóż plik pod `images/`.
+
+5. **Uruchom serwer HTTP** (Windows / Git Bash, w katalogu repo):
+   ```powershell
+   npm run debug
+   ```
+   Jeśli port 8080 jest zajęty:
+   ```powershell
+   $env:PORT=8081; npm run debug
+   ```
+   Można też ręcznie: `python3 -m http.server 8080`
+
+6. **Otwórz w przeglądarce**:
+   - `http://localhost:8080/examples/basic/index.html`
+
+Uwagi:
+- Po zmianach w JS/C3 zrób twarde odświeżenie (`Ctrl+F5`), żeby przeglądarka nie użyła cache.
+- `npm run debug` robi build + fixtures + start serwera. Jeśli build jest już zrobiony, możesz ustawić `SKIP_BUILD=1`.
+
 ```mermaid
 flowchart LR
     BUILD["npm run build"] --> FIXTURE["npm run fixture"]

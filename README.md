@@ -265,6 +265,8 @@ npm test             # testy C3 + integracja QEMU WASM
 npm run debug        # serwer HTTP przykładu
 ```
 
+Szczegółowa instrukcja uruchomienia na Windowsie (WSL + Git Bash): [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#jak-odpalić-na-windowsie-wsl--git-bash).
+
 Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` uruchamia x86_64 gościa z backendem QEMU WASM (wymaga `npm run qemu-assets`).
 
 ### Dokumentacja
