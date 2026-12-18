@@ -31,9 +31,27 @@ echo "Commit:  $QEMU_WASM_COMMIT"
 echo "Target:  $VENDOR"
 echo
 
-if [[ -f "$VENDOR/qemu-system-x86_64.wasm" && -f "$VENDOR/qemu-system-x86_64.js" ]]; then
+fetch_pc_bios() {
+	local base="https://raw.githubusercontent.com/ktock/qemu-wasm/${QEMU_WASM_COMMIT}/pc-bios"
+	local dest="$VENDOR/pc-bios"
+	mkdir -p "$dest"
+	echo "Fetching pc-bios assets ..."
+	local f
+	for f in bios-256k.bin vgabios-stdvga.bin kvmvapic.bin linuxboot_dma.bin efi-e1000.rom; do
+		if [[ -f "$dest/$f" ]]; then
+			continue
+		fi
+		echo "  - $f"
+		curl -fsSL -o "$dest/$f" "$base/$f"
+	done
+}
+
+FORCE="${FORCE:-0}"
+if [[ "$FORCE" != "1" && -f "$VENDOR/qemu-system-x86_64.wasm" && -f "$VENDOR/qemu-system-x86_64.js" ]]; then
 	echo "QEMU WASM artifacts already present in $VENDOR"
-	echo "Delete them to force a rebuild."
+	echo "Delete them or set FORCE=1 to force a rebuild."
+	fetch_pc_bios
+	echo "Done."
 	exit 0
 fi
 
@@ -49,7 +67,14 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 TMP="$(mktemp -d)"
 cleanup() {
 	docker rm -f build-qemu-wasm >/dev/null 2>&1 || true
-	rm -rf "$TMP"
+	# Docker/meson may create root-owned files in the mounted source tree; clean via container.
+	if [[ -d "$TMP/qemu-wasm" ]] && command -v docker >/dev/null 2>&1; then
+		docker run --rm -v "$TMP/qemu-wasm":/qemu alpine sh -c 'rm -rf /qemu/* /qemu/.[!.]* /qemu/..?* 2>/dev/null || true' >/dev/null 2>&1 \
+			|| docker run --rm -v "$TMP/qemu-wasm":/qemu eos-forge-qemu-wasm-build sh -c 'rm -rf /qemu/* /qemu/.[!.]* /qemu/..?* 2>/dev/null || true' >/dev/null 2>&1 \
+			|| true
+	fi
+	chmod -R u+rwX "$TMP" >/dev/null 2>&1 || true
+	rm -rf "$TMP" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -86,6 +111,8 @@ docker cp build-qemu-wasm:/build/qemu-system-x86_64.wasm "$VENDOR/qemu-system-x8
 docker cp build-qemu-wasm:/build/qemu-system-x86_64 "$VENDOR/qemu-system-x86_64.js" 2>/dev/null || \
 	docker cp build-qemu-wasm:/build/qemu-system-x86_64.js "$VENDOR/qemu-system-x86_64.js"
 docker cp build-qemu-wasm:/build/qemu-system-x86_64.worker.js "$VENDOR/qemu-system-x86_64.worker.js" 2>/dev/null || true
+
+fetch_pc_bios
 
 echo
 echo "QEMU WASM build complete. Artifacts staged in $VENDOR"

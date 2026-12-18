@@ -21,3 +21,6 @@ coverage/
 
 # User-supplied guest images referenced by examples/*/config.json
 /images/
+
+# Fetched/built QEMU WASM artifacts (large, reproducible via scripts/fetch-qemu-assets.sh)
+/vendor/qemu_wasm/
