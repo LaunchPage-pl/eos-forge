@@ -76,11 +76,9 @@ function makeCallbacks(state) {
 			state.handle = handle;
 			if (!state.emu) {
 				state.optionsPromise = makeEmulatorOptions(state)
-					.then((options) => {
+					.then(async (options) => {
 						state.optionsPromise = null;
-						return import(state.qemuModuleUrl);
-					})
-					.then((qemuModuleWrapper) => {
+						const qemuModuleWrapper = await import(state.qemuModuleUrl);
 						const QemuMachine = qemuModuleWrapper.default || qemuModuleWrapper;
 						state.emu = new QemuMachine({
 							qemuWasmUrl: state.qemuWasmPath,
