@@ -1,0 +1,43 @@
+# Forge SDK examples
+
+Two static pages that use the **public Forge SDK** instead of the internal host
+API:
+
+| Page | Loader | Shows |
+| --- | --- | --- |
+| `index.html` | `import Forge from '/forge.js'` (ES module) | `Forge.create`, lifecycle controls, events, `display.mount`, filesystem capability limits |
+| `classic.html` | `<script src="/forge.global.js">` → `window.Forge` | The same SDK from a classic script without `type="module"` |
+
+Both use the canonical absolute paths `/forge.js`, `/forge.global.js` and
+`/systems/linux.json`, so they work from any page served at the site root.
+
+## Run locally
+
+```bash
+npm run build:dist   # builds dist/ including these examples
+npm run serve:dist   # serves dist/ with COOP/COEP + WASM MIME type
+# open http://127.0.0.1:8080/examples/forge/
+```
+
+`npm run qemu-assets` must have produced `vendor/qemu_wasm/` at least once;
+otherwise `linux.json` is staged as a template and no guest can boot.
+
+## Use from an external website
+
+Publish `dist/` as `https://forge.launchpage.pl/`, then embed Forge on any
+other HTTPS origin:
+
+```html
+<script type="module">
+  import Forge from "https://forge.launchpage.pl/forge.js";
+  const vm = await Forge.create({
+    system: "https://forge.launchpage.pl/systems/linux.json"
+  });
+  await vm.start();
+</script>
+```
+
+For classic scripts use `https://forge.launchpage.pl/forge.global.js`. The
+embedding page must send `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` for QEMU's pthread/`SharedArrayBuffer`
+build, and the static host must send CORS/CORP headers (see `dist/_headers`).

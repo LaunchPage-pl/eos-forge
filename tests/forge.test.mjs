@@ -192,10 +192,27 @@ test('static distribution has required public URLs', async () => {
 		'machine/qemu.wasm', 'machine/qemu.js', 'machine/qemu.worker.js',
 		'systems/linux.json', 'systems/freebsd.json', 'systems/windows.json',
 		'systems/schema.json', 'docs/index.html', 'LICENSE.txt', 'THIRD-PARTY.md',
+		'examples/forge/index.html', 'examples/forge/classic.html',
 	]) {
 		const stat = await fs.stat(path.join(DIST, file));
 		assert.ok(stat.size > 0, `${file} must be non-empty`);
 	}
+});
+
+test('example pages use the public SDK, not the internal host API', async () => {
+	const esmExample = await fs.readFile(path.join(DIST, 'examples/forge/index.html'), 'utf8');
+	assert.match(esmExample, /import Forge from '\/forge\.js'/);
+	assert.match(esmExample, /Forge\.create\(\{ system: '\/systems\/linux\.json' \}\)/);
+	assert.match(esmExample, /vm\.display\.mount\(/);
+	assert.match(esmExample, /vm\.on\('/);
+	assert.match(esmExample, /vm\.fs\.getFile\(/);
+	assert.doesNotMatch(esmExample, /eos\.js|build\/eos-forge/);
+
+	const classicExample = await fs.readFile(path.join(DIST, 'examples/forge/classic.html'), 'utf8');
+	assert.match(classicExample, /<script src="\/forge\.global\.js"><\/script>/);
+	assert.match(classicExample, /Forge\.create\(/);
+	assert.match(classicExample, /await vm\.start\(/);
+	assert.doesNotMatch(classicExample, /eos\.js|build\/eos-forge/);
 });
 
 test('distributed notice keeps the full QEMU GPLv2/source notice', async () => {

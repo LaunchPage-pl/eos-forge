@@ -25,6 +25,7 @@ https://forge.launchpage.pl/
 │   ├── qemu.js, qemu.worker.js
 │   └── pc-bios/, guest/ and other runtime assets
 ├── docs/index.html       English documentation
+├── examples/forge/       ES module + classic script SDK demos
 └── systems/
     ├── schema.json
     ├── linux.json
@@ -51,6 +52,11 @@ Classic script (no `type="module"`):
        .then(vm => vm.start());
 </script>
 ```
+
+Working demos: [examples/forge/index.html](examples/forge/index.html) (ES module)
+and [examples/forge/classic.html](examples/forge/classic.html) (classic script).
+Build and serve them with `npm run build:dist && npm run serve:dist`, then open
+`http://127.0.0.1:8080/examples/forge/`. See [examples/forge/README.md](examples/forge/README.md).
 
 See [docs/index.html](docs/index.html), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 and [THIRD-PARTY.md](THIRD-PARTY.md) for full usage, hosting and licensing

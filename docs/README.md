@@ -21,6 +21,7 @@ flowchart TB
 
 | Dokument | Zawartość |
 | --- | --- |
+| [../examples/forge/](../examples/forge/README.md) | Działające przykłady: ES module i klasyczny `<script>` z publicznym SDK. |
 | [index.html](index.html) | Publiczna dokumentacja Forge: API `window.Forge`, systemy JSON, ograniczenia. |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Budowa `dist/`, nagłówki HTTP, CORS/COOP/COEP, HTTPS. |
 | [../THIRD-PARTY.md](../THIRD-PARTY.md) | Kanoniczna notatka licencyjna: QEMU GPLv2, konflikt z GPLv3, dostępność źródeł. |
