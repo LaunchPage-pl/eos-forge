@@ -60,13 +60,13 @@ if [[ "$OPEN_BROWSER" == "1" ]] && command -v xdg-open >/dev/null 2>&1; then
 fi
 
 if command -v python3 >/dev/null 2>&1; then
-	exec python3 -m http.server "$PORT" --bind "$HOST" --directory "$ROOT"
+	exec python3 scripts/serve.py --port "$PORT" --bind "$HOST" --directory "$ROOT"
 fi
 if command -v python >/dev/null 2>&1; then
-	exec python -m http.server "$PORT" --bind "$HOST" --directory "$ROOT"
+	exec python scripts/serve.py --port "$PORT" --bind "$HOST" --directory "$ROOT"
 fi
 if command -v py >/dev/null 2>&1; then
-	exec py -3 -m http.server "$PORT" --bind "$HOST" --directory "$ROOT"
+	exec py -3 scripts/serve.py --port "$PORT" --bind "$HOST" --directory "$ROOT"
 fi
 
 echo "error: python not found; install Python or serve $ROOT manually" >&2

@@ -7,7 +7,15 @@
   "qemu_js": "../../vendor/qemu_wasm/qemu-system-x86_64.js",
   "bios": "../../vendor/qemu_wasm/pc-bios/bios-256k.bin",
   "vga_bios": "../../vendor/qemu_wasm/pc-bios/vgabios-stdvga.bin",
-  "boot_order": "cdrom",
+  "boot_order": "auto",
+  "kernel": "../../vendor/qemu_wasm/guest/bzImage",
+  "cmdline": "earlyprintk=ttyS0,115200n8 console=ttyS0,115200n8 root=/dev/vda rootwait ro loglevel=7",
+  "media": [
+    {
+      "type": "hda",
+      "url": "../../vendor/qemu_wasm/guest/rootfs.bin"
+    }
+  ],
   "devices": {
     "keyboard": true,
     "mouse": true
@@ -16,11 +24,5 @@
     "width": 720,
     "height": 400,
     "depth": 32
-  },
-  "media": [
-    {
-      "type": "cdrom",
-      "url": "../../images/linux.iso"
-    }
-  ]
+  }
 }

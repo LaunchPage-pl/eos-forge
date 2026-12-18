@@ -38,9 +38,9 @@ Write-Host "Engine:  build/eos-forge.wasm"
 Write-Host "Press Ctrl+C to stop."
 
 if (Get-Command python -ErrorAction SilentlyContinue) {
-	& python -m http.server $Port --bind $BindHost --directory "$Root"
+	& python scripts/serve.py --port $Port --bind $BindHost --directory "$Root"
 } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-	& py -3 -m http.server $Port --bind $BindHost --directory "$Root"
+	& py -3 scripts/serve.py --port $Port --bind $BindHost --directory "$Root"
 } else {
 	throw "Python not found. Install Python or serve $Root manually."
 }

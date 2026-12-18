@@ -6,21 +6,28 @@
 	<title>EOS Forge — basic QEMU example</title>
 	<style>
 		body { font-family: system-ui, sans-serif; margin: 2rem; background: #111; color: #eee; }
-		canvas { display: block; border: 1px solid #444; background: #000; }
-		pre { background: #000; border: 1px solid #444; padding: 1rem; min-height: 6rem; white-space: pre-wrap; }
+		#terminal {
+			background: #000; color: #d0d0d0; border: 1px solid #444; padding: 1rem;
+			min-height: 24rem; max-height: 60vh; overflow: auto;
+			font: 14px/1.4 monospace; white-space: pre-wrap;
+		}
+		#status { color: #888; }
 	</style>
 </head>
 <body>
 	<h1>EOS Forge — basic QEMU example</h1>
-	<p>Boots a guest using the QEMU WASM backend. Requires <code>npm run qemu-assets</code> and a boot image at <code>images/linux.iso</code>.</p>
-	<canvas id="screen" width="720" height="400" tabindex="0"></canvas>
-	<pre id="log"></pre>
+	<p id="status">Booting Linux on QEMU WASM (headless serial console)…</p>
+	<pre id="terminal"></pre>
 
 	<script type="module">
 		import { eos } from '../../eos.js';
 
-		const log = document.querySelector('#log');
-		const line = (text) => { log.textContent += `${text}\n`; };
+		const term = document.querySelector('#terminal');
+		const status = document.querySelector('#status');
+		const write = (text) => {
+			term.textContent += text;
+			term.scrollTop = term.scrollHeight;
+		};
 
 		try {
 			const vm = await eos.load({
@@ -28,16 +35,15 @@
 				engine: new URL('../../build/eos-forge.wasm', import.meta.url).href,
 			});
 
-			vm.event('ready', (event) => line(`ready: ${event.msg}`));
-			vm.event('warning', (event) => line(`[WARN] ${event.msg}`));
-			vm.event('error', (event) => line(`[ERROR] ${event.msg}`));
-			vm.event('serial', (event) => line(`COM1: ${event.msg}`));
+			vm.event('warning', (event) => write(`[WARN] ${event.msg}\n`));
+			vm.event('error', (event) => write(`[ERROR] ${event.msg}\n`));
+			vm.event('serial', (event) => write(event.msg));
 
-			await vm.mount('display', document.querySelector('#screen'));
 			await vm.run();
-			line('guest started');
+			status.textContent = 'QEMU started — serial output below.';
 		} catch (error) {
-			line(`failed: ${error.message}`);
+			status.textContent = `failed: ${error.message}`;
+			write(`failed: ${error.message}\n`);
 			throw error;
 		}
 	</script>

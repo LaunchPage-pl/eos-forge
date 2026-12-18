@@ -2,6 +2,20 @@
 // Thin adapter around the Emscripten build of https://github.com/ktock/qemu-wasm
 // Artifacts (.wasm, .js, worker.js) are produced by scripts/fetch-qemu-assets.sh
 // and placed in vendor/qemu_wasm/ (not committed).
+//
+// The upstream build is headless (-nographic). Guest assets are fetched by the
+// host and written into the Emscripten filesystem before QEMU's main() runs,
+// so no file_packager/data bundle is needed.
+//
+// -nographic routes the guest serial console through the Emscripten TTY, which
+// the upstream build connects to the xterm-pty library via Module.pty. We supply
+// a minimal PTY shim that forwards writes as serial events; no xterm needed.
+
+const PACK_DIR = '/pack';
+
+function joinPath(dir, name) {
+	return `${dir.replace(/\/$/, '')}/${name.replace(/^\//, '')}`;
+}
 
 export default class QemuMachine {
 	constructor(options = {}) {
@@ -10,7 +24,6 @@ export default class QemuMachine {
 		this.ready = false;
 		this._listeners = new Map();
 		this._running = false;
-		this._stdoutLine = '';
 	}
 
 	add_listener(name, fn) {
@@ -28,32 +41,127 @@ export default class QemuMachine {
 		}
 	}
 
-	_buildArgs() {
-		const o = this.options;
-		const args = [];
-		// Basic machine config
-		const memMb = Math.max(16, Math.floor((o.memory_size || (128 * 1024 * 1024)) / (1024 * 1024)));
-		args.push('-m', String(memMb));
-		if (o.bios && o.bios.url) args.push('-bios', o.bios.url);
-		if (o.vga_bios && o.vga_bios.url) args.push('-L', '.'); // pc-bios dir hint (best-effort)
-		if (o.boot_order !== undefined) {
-			// QEMU expects boot order letters; 0x213 => cda etc. Fallback to c.
-			const map = { 0: 'c', 0x213: 'cda', 0x231: 'cda', 0x123: 'adc' };
-			args.push('-boot', `order=${map[o.boot_order] || 'c'}`);
+	async _fetch(url, path, files, optional = false) {
+		let response;
+		try {
+			response = await fetch(url);
+		} catch (error) {
+			if (optional) return;
+			this._emit('download-error', { file_name: url, error });
+			throw error;
 		}
-		if (o.hda && o.hda.url) args.push('-hda', o.hda.url);
-		if (o.hdb && o.hdb.url) args.push('-hdb', o.hdb.url);
-		if (o.cdrom && o.cdrom.url) args.push('-cdrom', o.cdrom.url);
-		if (o.fda && o.fda.url) args.push('-fda', o.fda.url);
-		if (o.fdb && o.fdb.url) args.push('-fdb', o.fdb.url);
-		if (o.kernel && o.kernel.url) args.push('-kernel', o.kernel.url);
-		if (o.initrd && o.initrd.url) args.push('-initrd', o.initrd.url);
-		if (o.cmdline) args.push('-append', o.cmdline);
-		if (o.net_none !== false) args.push('-net', 'none');
-		// Serial to stdio so we can capture bytes.
-		args.push('-serial', 'stdio');
+		if (!response.ok) {
+			if (optional) return;
+			const error = new Error(`cannot fetch ${url}: HTTP ${response.status}`);
+			this._emit('download-error', { file_name: url, error });
+			throw error;
+		}
+		files.push({ path, bytes: new Uint8Array(await response.arrayBuffer()) });
+	}
+
+	// Minimal stand-in for xterm-pty. QEMU writes the guest console to fd 1,
+	// which Emscripten's TTY forwards to PTY.write(); we turn those bytes into
+	// EOS serial events. There is no interactive input in this example.
+	_makePty() {
+		const termios = {
+			iflag: 0,
+			oflag: 0,
+			cflag: 0,
+			lflag: 0,
+			cc: new Array(32).fill(0),
+		};
+		const noHandler = () => ({ dispose() {} });
+		return {
+			readable: false,
+			writable: true,
+			read: () => new Uint8Array(0),
+			write: (bytes) => {
+				for (const byte of bytes) this._emit('serial0-output-byte', byte & 0xff);
+			},
+			ioctl: (name, data) => {
+				if (name === 'TCGETS') return { ...termios, cc: termios.cc.slice() };
+				if (name === 'TCSETS') {
+					if (data) Object.assign(termios, data);
+					return 0;
+				}
+				if (name === 'TIOCGWINSZ') return [24, 80, 0, 0];
+				return 0;
+			},
+			onReadable: noHandler,
+			onSignal: noHandler,
+		};
+	}
+
+	// Resolve every guest asset into the virtual /pack directory and build
+	// the QEMU argv that references those virtual paths.
+	async _prepareAssets() {
+		const o = this.options;
+		const files = [];
+		const args = [];
+
+		const memMb = Math.max(16, Math.floor((o.memory_size || (128 * 1024 * 1024)) / (1024 * 1024)));
+		args.push('-m', `${memMb}M`);
+		args.push('-accel', 'tcg,tb-size=500');
+		args.push('-nic', 'none');
+		// -nographic already redirects the serial console to stdio. Passing
+		// -serial stdio as well makes QEMU abort with a duplicate chardev.
 		args.push('-nographic');
-		return args;
+
+		if (o.bios?.url) {
+			await this._fetch(o.bios.url, joinPath(PACK_DIR, 'bios-256k.bin'), files);
+			// SeaBIOS needs these optional ROMs from the same pc-bios directory.
+			// In particular linuxboot_dma.bin is required for -kernel handoff;
+			// without it SeaBIOS falls back to booting from the disk image.
+			const biosDir = o.bios.url.replace(/[^/]+$/, '');
+			for (const rom of ['kvmvapic.bin', 'linuxboot_dma.bin', 'efi-e1000.rom']) {
+				await this._fetch(`${biosDir}${rom}`, joinPath(PACK_DIR, rom), files, true);
+			}
+		}
+		if (o.vga_bios?.url) await this._fetch(o.vga_bios.url, joinPath(PACK_DIR, 'vgabios-stdvga.bin'), files);
+		args.push('-L', `${PACK_DIR}/`);
+
+		const bootLetters = { auto: null, floppy: 'a', cdrom: 'd', hdd: 'c' };
+		const bootLetter = bootLetters[o.boot_order] || null;
+		if (bootLetter) args.push('-boot', `order=${bootLetter}`);
+
+		if (o.kernel?.url) {
+			await this._fetch(o.kernel.url, joinPath(PACK_DIR, 'bzImage'), files);
+			args.push('-kernel', joinPath(PACK_DIR, 'bzImage'));
+		}
+		if (o.initrd?.url) {
+			await this._fetch(o.initrd.url, joinPath(PACK_DIR, 'initrd'), files);
+			args.push('-initrd', joinPath(PACK_DIR, 'initrd'));
+		}
+		if (o.cmdline) args.push('-append', String(o.cmdline));
+
+		for (const media of o.media || []) {
+			if (media.type === 'bzimage' || media.type === 'initrd') continue;
+			if (media.type === 'hda' || media.type === 'hdb') {
+				const file = joinPath(PACK_DIR, `${media.type}.img`);
+				await this._fetch(media.url, file, files);
+				args.push('-drive', `if=virtio,format=raw,file=${file}`);
+			} else if (media.type === 'cdrom') {
+				const file = joinPath(PACK_DIR, 'cdrom.iso');
+				await this._fetch(media.url, file, files);
+				args.push('-cdrom', file);
+			} else if (media.type === 'fda' || media.type === 'fdb') {
+				const file = joinPath(PACK_DIR, `${media.type}.img`);
+				await this._fetch(media.url, file, files);
+				args.push(`-${media.type}`, file);
+			}
+		}
+
+		return { files, args };
+	}
+
+	// Runs as an Emscripten preRun callback: FS exists but main() has not run.
+	_installAssets(Module, files) {
+		const FS = Module.FS;
+		try { FS.mkdir(PACK_DIR); } catch (e) { /* already present */ }
+		for (const { path, bytes } of files) {
+			try { FS.unlink(path); } catch (e) { /* new file */ }
+			FS.writeFile(path, bytes);
+		}
 	}
 
 	async init() {
@@ -69,7 +177,6 @@ export default class QemuMachine {
 			throw e;
 		}
 		if (typeof modFactory !== 'function') {
-			// Some builds export an already-created module object.
 			this.module = modFactory;
 			this.ready = true;
 			this._emit('emulator-ready');
@@ -77,23 +184,23 @@ export default class QemuMachine {
 			return;
 		}
 
-		const args = this._buildArgs();
+		const { files, args } = await this._prepareAssets();
+		const emitBytes = (text) => {
+			if (typeof text !== 'string') text = String(text);
+			for (let i = 0; i < text.length; i++) {
+				this._emit('serial0-output-byte', text.charCodeAt(i) & 0xff);
+			}
+		};
 		const moduleConfig = {
 			arguments: args,
+			pty: this._makePty(),
 			locateFile: (name) => {
 				if (name.endsWith('.wasm')) return wasmUrl;
-				// Keep sibling worker/data files next to the JS glue.
+				if (name.endsWith('.worker.js')) return jsUrl.replace(/[^/]+$/, '') + name;
 				const base = jsUrl.replace(/[^/]+$/, '');
 				return base + name;
 			},
-			print: (text) => {
-				// Treat stdout as serial output (line-oriented); also emit per-byte.
-				if (typeof text !== 'string') text = String(text);
-				for (let i = 0; i < text.length; i++) {
-					this._emit('serial0-output-byte', text.charCodeAt(i) & 0xff);
-				}
-				this._emit('serial0-output-byte', 10); // newline
-			},
+			print: emitBytes,
 			printErr: (text) => {
 				console.error('[qemu]', text);
 			},
@@ -103,34 +210,24 @@ export default class QemuMachine {
 			onRuntimeInitialized: () => {
 				this._emit('emulator-loaded');
 			},
+			preRun: [(Module) => this._installAssets(Module, files)],
 		};
-
-		// Provide canvas if a screen container was given.
-		const screen = this.options.screen?.container;
-		if (screen) {
-			const canvas = screen.querySelector('canvas') || screen;
-			moduleConfig.canvas = canvas;
-		}
 
 		this._emit('emulator-ready');
 		this.module = await modFactory(moduleConfig);
 		this.ready = true;
-		// If onRuntimeInitialized didn't fire, still signal loaded.
 		this._emit('emulator-loaded');
 	}
 
 	async run() {
 		if (!this.ready) await this.init();
-		if (this._running) return;
+		if (this._running) return this.module;
 		this._running = true;
-		// Emscripten program usually starts main() during init. Signal started.
 		this._emit('emulator-started');
 		return this.module;
 	}
 
 	stop() {
-		// QEMU wasm build runs its own loop; there is no generic pause.
-		// Best-effort: pause emscripten main loop if available.
 		try {
 			if (this.module && typeof this.module.pauseMainLoop === 'function') {
 				this.module.pauseMainLoop();
@@ -150,7 +247,7 @@ export default class QemuMachine {
 	}
 
 	keyboard_send_scancodes(_codes) {
-		// Not wired: QEMU WASM input requires the build's SDL/console integration.
+		// The upstream headless build has no SDL/console input bridge.
 		return;
 	}
 
@@ -159,7 +256,7 @@ export default class QemuMachine {
 	}
 
 	read_file(path) {
-		if (this.module && this.module.FS) {
+		if (this.module?.FS) {
 			try { return this.module.FS.readFile(path); } catch (_) { return null; }
 		}
 		return null;

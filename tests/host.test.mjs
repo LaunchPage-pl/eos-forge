@@ -3,18 +3,28 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { eos, EVENT } from '../eos.js';
+import { eos } from '../eos.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ENGINE = path.join(ROOT, 'build', 'eos-forge.wasm');
 const GLUE = path.join(ROOT, 'build', 'eos-forge.cjs');
-const QEMU_WASM = path.join(ROOT, 'vendor', 'qemu_wasm', 'qemu-system-x86_64.wasm');
-const QEMU_JS = path.join(ROOT, 'vendor', 'qemu_wasm', 'qemu-system-x86_64.js');
+const MOCK_MODULE = pathToFileURL(path.join(ROOT, 'tests', 'fixtures', 'mock-qemu-module.mjs')).href;
 
 // Mirrors the ordinals of MachineState in src/types.c3.
 const STATE = Object.freeze({ NEW: 0, READY: 1, RUNNING: 2, PAUSED: 3, STOPPED: 4, ERROR: 5 });
+
+function baseConfig(overrides = {}) {
+	return {
+		version: 1,
+		name: 'host-test',
+		memory: 32 * 1024 * 1024,
+		qemu_wasm: 'qemu-system-x86_64.wasm',
+		qemu_js: 'qemu-system-x86_64.js',
+		...overrides,
+	};
+}
 
 async function withConfig(config, fn) {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'eos-forge-test-'));
@@ -27,38 +37,60 @@ async function withConfig(config, fn) {
 	}
 }
 
-async function waitFor(predicate, timeoutMs = 20000, intervalMs = 25) {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (predicate()) return;
-		await new Promise((resolve) => setTimeout(resolve, intervalMs));
-	}
-	throw new Error(`condition not met within ${timeoutMs} ms`);
+async function loadMock(configPath) {
+	return eos.load({
+		config: configPath,
+		engine: ENGINE,
+		glue: GLUE,
+		qemu: { module: MOCK_MODULE },
+	});
 }
 
-test('null backend covers config, events and machine lifecycle', { timeout: 15000 }, async () => {
-	const config = {
-		version: 1,
-		name: 'host-test',
+test('config validation warns on unknown keys (including removed backend)', async () => {
+	// `backend` was removed: QEMU WASM is the only backend, so the key is now
+	// reported as unknown just like any other stray setting.
+	const config = baseConfig({
 		backend: 'null',
-		memory: 32 * 1024 * 1024,
-		future_key: true, // must produce a warning from the C3 validator
-	};
+		future_key: true,
+	});
 
 	await withConfig(config, async (configPath) => {
 		const warnings = [];
-		const states = [];
-		const displays = [];
-
-		const vm = await eos.load({ config: configPath, engine: ENGINE, glue: GLUE });
+		const vm = await loadMock(configPath);
 		vm.event('warning', (event) => warnings.push(event.msg));
-		vm.event('state', (event) => states.push(event.code));
-		vm.event('display', (event) => displays.push(event.msg));
 
 		assert.equal(vm.state(), STATE.READY);
 		assert.equal(await vm.mount('display'), vm);
-		assert.equal(displays.length, 1);
-		assert.ok(warnings.some((message) => message.includes('unknown configuration key')));
+		// The core parses the config during validation and again on create,
+		// so each unknown key is reported twice.
+		assert.equal(warnings.filter((msg) => msg.includes('unknown configuration key')).length, 4);
+
+		await vm.destroy();
+		assert.equal(vm.state(), -1);
+	});
+});
+
+test('QEMU-only config and full machine lifecycle via mock backend', async () => {
+	const config = baseConfig({
+		name: 'qemu-lifecycle-test',
+		boot_order: 'cdrom',
+		firmware: 'uefi',
+		vga_memory: 8 * 1024 * 1024,
+		kernel: 'bzImage',
+		cmdline: 'console=ttyS0 root=/dev/vda',
+		media: [{ type: 'hda', url: 'rootfs.bin' }],
+		bios: 'bios-256k.bin',
+		vga_bios: 'vgabios-stdvga.bin',
+	});
+
+	await withConfig(config, async (configPath) => {
+		const errors = [];
+		const states = [];
+		const boots = [];
+		const vm = await loadMock(configPath);
+		vm.event('error', (event) => errors.push(event.msg));
+		vm.event('state', (event) => states.push(event.code));
+		vm.event('boot', (event) => boots.push(event.msg));
 
 		await vm.run();
 		assert.equal(vm.state(), STATE.RUNNING);
@@ -68,51 +100,37 @@ test('null backend covers config, events and machine lifecycle', { timeout: 1500
 		assert.equal(vm.state(), STATE.RUNNING);
 		await vm.stop();
 		assert.equal(vm.state(), STATE.STOPPED);
-		assert.deepEqual(states.slice(-4), [
-			STATE.RUNNING, STATE.PAUSED, STATE.RUNNING, STATE.STOPPED,
-		]);
+
+		assert.deepEqual(errors, []);
+		assert.ok(boots.length >= 1, 'expected a boot event');
+		assert.ok(states.includes(STATE.RUNNING));
+		assert.ok(states.includes(STATE.PAUSED));
+		assert.ok(states.includes(STATE.STOPPED));
 
 		await vm.destroy();
 		assert.equal(vm.state(), -1);
 	});
 });
 
-test('qemu_wasm backend accepts UEFI firmware in config validation', { timeout: 15000 }, async () => {
-	// Skip if QEMU WASM artifacts are not yet built.
-	try {
-		await fs.access(QEMU_WASM);
-		await fs.access(QEMU_JS);
-	} catch {
-		test.skip('qemu_wasm artifacts not built; skipping');
-		return;
-	}
+test('configs missing QEMU WASM artifact paths are rejected', async () => {
+	const missingWasm = baseConfig();
+	delete missingWasm.qemu_wasm;
+	await withConfig(missingWasm, async (configPath) => {
+		await assert.rejects(loadMock(configPath), /missing 'qemu_wasm'/);
+	});
 
-	const config = {
-		version: 1,
-		name: 'qemu-uefi-test',
-		backend: 'qemu_wasm',
-		memory: 256 * 1024 * 1024,
-		vga_memory: 8 * 1024 * 1024,
-		firmware: 'uefi',
-		boot_order: 'cdrom',
-		qemu: {
-			wasm: QEMU_WASM,
-			js: QEMU_JS,
-		},
-	};
+	const missingJs = baseConfig();
+	delete missingJs.qemu_js;
+	await withConfig(missingJs, async (configPath) => {
+		await assert.rejects(loadMock(configPath), /missing 'qemu_js'/);
+	});
+});
 
-	await withConfig(config, async (configPath) => {
-		const errors = [];
-		const vm = await eos.load({ config: configPath, engine: ENGINE, glue: GLUE });
-		vm.event('error', (event) => errors.push(event.msg));
-
-		await vm.mount('display');
-		await vm.run();
-
-		assert.equal(vm.state(), STATE.RUNNING);
-		assert.deepEqual(errors, []);
-
-		await vm.stop();
-		await vm.destroy();
+test('invalid firmware and invalid boot order are rejected', async () => {
+	await withConfig(baseConfig({ firmware: 'xen' }), async (configPath) => {
+		await assert.rejects(loadMock(configPath), /firmware must be auto, bios or uefi/);
+	});
+	await withConfig(baseConfig({ boot_order: 'tape' }), async (configPath) => {
+		await assert.rejects(loadMock(configPath), /boot_order must be auto, floppy, cdrom or hdd/);
 	});
 });

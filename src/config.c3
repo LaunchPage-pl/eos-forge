@@ -47,7 +47,7 @@ fn bool get_optional_bool(Object* root, String key, bool fallback)
 
 fn bool known_key(String key)
 {
-	return key == "version" || key == "name" || key == "backend" || key == "memory"
+	return key == "version" || key == "name" || key == "memory"
 		|| key == "vga_memory" || key == "bios" || key == "vga_bios" || key == "media"
 		|| key == "devices" || key == "display" || key == "boot_order" || key == "firmware"
 		|| key == "filesystem" || key == "bzimage_initrd_from_filesystem" || key == "comment"

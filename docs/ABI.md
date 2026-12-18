@@ -93,7 +93,10 @@ and is the only place that knows the layout.
   "qemu_js": "path/to/qemu-system-x86_64.js",
   "bios": "path/to/seabios.bin",
   "vga_bios": "path/to/vgabios.bin",
-  "boot_order": "cdrom",
+  "boot_order": "auto",
+  "kernel": "path/to/bzImage",
+  "initrd": "path/to/initrd",
+  "cmdline": "console=ttyS0 root=/dev/vda",
   "firmware": "bios",
   "filesystem": {
     "basefs": "path/to/basefs.json",
@@ -102,9 +105,12 @@ and is the only place that knows the layout.
   "bzimage_initrd_from_filesystem": false,
   "devices": { "keyboard": true, "mouse": true },
   "display": { "width": 1024, "height": 768, "depth": 32 },
-  "media": [{ "type": "cdrom", "url": "path/to/image.iso" }]
+  "media": [{ "type": "hda", "url": "path/to/rootfs.bin" }]
 }
 ```
+
+The upstream QEMU WASM build is headless: it boots with `-nographic`, so guest
+output arrives through `serial` events rather than a framebuffer/canvas.
 
 Required: `version` (must be `1`), `name` (1..63 characters), `memory`
 (power of two, 16 MiB..1 GiB), `qemu_wasm`, `qemu_js`. Optional `vga_memory`

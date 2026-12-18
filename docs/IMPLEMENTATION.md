@@ -4,47 +4,50 @@ Dokumenty powiązane: [indeks dokumentacji](README.md), [architektura i diagramy
 
 ## Architecture
 
-EOS Forge is split into two layers, as required by `README.md`:
+EOS Forge is split into two layers:
 
 1. **C3 core** (`src/*.c3`) compiled to WebAssembly with Emscripten. It owns:
    - JSON configuration parsing and validation;
    - the machine registry and lifecycle (`NEW → READY → RUNNING → PAUSED → STOPPED`);
-   - a small backend vtable abstraction;
+   - a small backend vtable abstraction (QEMU WASM is its only implementation);
    - a bounded event queue;
    - display/input calls that are forwarded to the attached backend.
 2. **JavaScript host** (`js/*.js`). It loads the WASM core, adapts browser/Node
-   filesystem and DOM APIs, and installs a backend. It does
-   not implement CPU emulation itself.
+   filesystem APIs, installs the QEMU backend and drives it. It does not
+   implement CPU emulation itself.
 
-The QEMU WASM backend delegates to the upstream project
+The backend delegates to the upstream project
 [`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm) compiled to WebAssembly.
 QEMU artifacts are **not committed** to this repository; they are produced by
-`scripts/fetch-qemu-assets.sh` or built locally with Emscripten. See
-`THIRD_PARTY_LICENSES.md` for GPLv2 distribution obligations.
+`scripts/fetch-qemu-assets.sh`. See `THIRD_PARTY_LICENSES.md` for GPLv2
+distribution obligations.
 
 ## What works
 
 - `eos.load({ config, engine })` loads a JSON config, validates it in C3,
   creates a machine and returns the host `vm` object.
-- `vm.event(name, callback)`, `vm.mount("display", canvas)`, `vm.run()`,
-  `pause()`, `resume()`, `stop()` and `destroy()` are implemented.
-- Config validation covers version, name, backend, power-of-two memory,
-  display mode, boot order, media types and required QEMU BIOS paths.
+- `vm.event(name, callback)`, `vm.run()`, `pause()`, `resume()`, `stop()` and
+  `destroy()` are implemented. `vm.mount("display")` remains as a compatibility
+  no-op; the browser example does not use a canvas.
+- Config validation covers version, name, power-of-two memory, display mode,
+  boot order, media types, required QEMU artifact paths and rejects unknown
+  keys. There is no `backend` setting — QEMU WASM is always selected.
 - Events are serialized by the core as `type|code|message` and delivered to
   named JS callbacks (`ready`, `warning`, `error`, `state`, `boot`, `display`,
   `input`, `backend`, `serial`).
-- The QEMU WASM backend boots real guest images, attaches serial output to
-  `serial` events and wires keyboard input through the core.
-- The JS host reads the guest's filesystem with `vm.fs.read()` and
-  `vm.fs.readText()`; the C3 validator accepts `filesystem.basefs`/`baseurl`
-  or `proxy_url` configs.
+- The QEMU WASM backend boots the generated guest assets and forwards the
+  headless console to `serial` events. `examples/basic/index.html` renders
+  those bytes into a `<pre>` terminal.
+- `qemu-wasm-module.js` fetches guest files, writes them into the Emscripten FS
+  in `preRun` and passes `/pack/...` paths to QEMU. A minimal `Module.pty`
+  shim replaces the upstream xterm-pty integration.
+- The JS host reads injected guest files with `vm.fs.read()` and
+  `vm.fs.readText()`. The C3 validator still accepts `filesystem.basefs`/`baseurl`
+  and `proxy_url` keys, but the QEMU backend loads media from resolved URLs.
 - `firmware: "bios"` selects the SeaBIOS path. `firmware: "uefi"` requires
-  `ovmf_code` and `ovmf_vars` paths.
-- A real boot-sector guest is written in NASM (`tests/fixtures/boot.asm`) and
-  assembled into `boot.flp` by `tests/fixtures/build-boot-floppy.sh`. It is used
-  by both the Node integration test and the browser example.
-- QEMU WASM is the only backend; it requires artifacts built with
-  `npm run qemu-assets`.
+  `ovmf_code` and `ovmf_vars` paths (not used by the bundled example).
+- Host integration tests use `tests/fixtures/mock-qemu-module.mjs` to exercise
+  the full ABI lifecycle in Node without booting QEMU (no threads / SAB).
 
 ## Build and test
 
@@ -57,7 +60,8 @@ npm install        # not required: there are no npm runtime dependencies
 npm run qemu-assets  # builds QEMU WASM artifacts (requires Docker + network)
 npm run build      # builds build/eos-forge.wasm and build/eos-forge.cjs
 npm test           # Node integration tests
-npm run debug      # rebuilds WASM, checks fixture, starts HTTP server
+npm run debug      # WSL/Git Bash: rebuild + start Windows-facing HTTP server
+npm run debug:win  # PowerShell on Windows: start server and open the example
 ```
 
 Useful individual commands:
@@ -69,12 +73,11 @@ bash scripts/fetch-qemu-assets.sh   # build QEMU WASM into vendor/qemu_wasm/
 node --test tests/host.test.mjs
 ```
 
-`tests/fixtures/boot.flp` is generated from NASM source and is intentionally
-gitignored. Run `npm run fixture`, `npm test` or `npm run debug` to recreate it.
-
 Browser example: serve the repository root over HTTP and open
-`examples/basic/index.html`. The convenience script rebuilds the WASM core,
-checks the boot fixture and starts the server:
+`examples/basic/index.html`. Use `scripts/serve.py`, not a plain static server:
+it sends `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`, which are required for the
+`SharedArrayBuffer` used by QEMU's pthread build.
 
 ```bash
 ./debug-start.sh
@@ -83,6 +86,9 @@ checks the boot fixture and starts the server:
 ```
 
 Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
+On Windows run `debug-start.ps1` / `npm run debug:win`; the WSL path is used only
+for compilation, while the server must run on the Windows side so the browser
+can reach it. See [GETTING_STARTED.md](GETTING_STARTED.md).
 
 ## Layout
 
@@ -92,24 +98,25 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
 | `eos.js` | Root re-export so `import { eos } from './eos.js'` works |
 | `js/eos.js` | JavaScript host API matching the README |
 | `js/qemu-backend.js` | QEMU WASM vtable adapter |
-| `js/qemu-wasm-module.js` | QEMU WASM module loader |
+| `js/qemu-wasm-module.js` | QEMU WASM module loader, FS injection and serial shim |
 | `vendor/qemu_wasm/` | QEMU WASM artifacts (not committed; fetched via `npm run qemu-assets`) |
-| `examples/basic/` | runnable browser demo with backend `null` |
-| `examples/basic/` | runnable browser demo with backend `null` |
-| `tests/` | Host tests and NASM guest fixture (`boot.asm` → `boot.flp`) |
-| `scripts/` | reproducible build, asset fetch and test scripts |
+| `vendor/qemu_wasm/guest/` | Generated `bzImage` + `rootfs.bin` used by `examples/basic` |
+| `examples/basic/` | Only example: headless serial terminal |
+| `tests/` | Host tests and mock QEMU module (legacy NASM fixture remains for tooling checks) |
+| `scripts/` | reproducible build, asset fetch, test and COOP/COEP dev server |
 | `docs/ABI.md` | stable WASM ABI and config schema |
 | `docs/LICENSES.md` | third-party license notices |
 
 ## Limitations
 
 - Real virtualization requires QEMU WASM artifacts built with `npm run qemu-assets`.
-- Guest operating system images are not redistributed. The example configs in
-  `examples/*/config.json` expect user-supplied ISO files under `images/`.
-- QEMU WASM targets x86_64 guests only.
+- Guest fixtures are generated by the asset script and are not committed; they
+  must be present under `vendor/qemu_wasm/guest/`.
+- QEMU WASM targets x86_64 guests only and runs headless (`-nographic`); there
+  is no framebuffer/canvas output in the example.
 - UEFI/OVMF boot requires `ovmf_code` and `ovmf_vars` paths pointing to
-  `vendor/qemu_wasm/pc-bios/`.
+  `vendor/qemu_wasm/pc-bios/` (not used by the bundled example).
 - Networking, audio, VirtIO GPU and save/restore are not exposed by the host
-  API yet. Serial output, VGA display and keyboard/mouse basics are.
+  API yet.
 - The C3 core is a small fixed-size engine (8 machines, 4 backends, 128 queued
   events) designed for the WASM host ABI, not a general-purpose OS kernel.

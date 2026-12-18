@@ -72,14 +72,19 @@ vm.event("error", e => {
     console.log(`[ERROR] ${e.msg}`);
 });
 
-await vm.mount("display", document.querySelector("canvas"));
+vm.event("serial", e => {
+    process.stdout.write(e.msg);
+});
+
+// QEMU WASM is headless (-nographic): guest output arrives as serial events.
 await vm.run();
 ```
 
 ### Wizja (niezaimplementowana w v0.1)
 
 Poniższy diagram pokazuje docelowy scenariusz z systemem Windows. **Nie opisuje
-bieżącego stanu repo** — v0.1 uruchamia QEMU WASM i własne payloady testowe.
+bieżącego stanu repo** — v0.1 uruchamia wyłącznie QEMU WASM z generowanym
+gościem Linux/BusyBox i pokazuje jego konsolę szeregową.
 
 ```mermaid
 
@@ -146,9 +151,9 @@ flowchart LR
     end
 
     subgraph HOST["Host API — JavaScript"]
-        API["eos.js<br/>load / event / mount / run"]
+        API["eos.js<br/>load / event / run"]
         QADAPTER["qemu-backend.js<br/>adapter vtable QEMU"]
-        DOM["Canvas + input"]
+        TERM["pre#terminal<br/>wyjście szeregowe"]
     end
 
     subgraph CORE["Core — C3 / WASM"]
@@ -162,7 +167,7 @@ flowchart LR
     subgraph EMU["QEMU WASM — zależność vendored"]
         QWASM["qemu-system-x86_64.wasm"]
         QJS["qemu-system-x86_64.js"]
-        BIOS["SeaBIOS / OVMF / VGABIOS"]
+        BIOS["SeaBIOS / VGABIOS"]
     end
 
     subgraph GUEST["Gość"]
@@ -184,7 +189,7 @@ flowchart LR
     BIOS --> QWASM
     KERNEL --> QWASM
     DISK --> QWASM
-    DOM --> API
+    TERM --> API
     EVENTS -. "eos_event_pop()" .-> API
     API -. "callbacki zdarzeń" .-> APP
 
@@ -195,7 +200,7 @@ flowchart LR
     classDef user fill:#eceff1,stroke:#455a64,color:#263238
 
     class ABI,CONFIG,MACHINE,BACKEND,EVENTS core
-    class API,QADAPTER,DOM host
+    class API,QADAPTER,TERM host
     class QWASM,QJS,BIOS vendor
     class KERNEL,DISK guest
     class APP,BROWSER user
@@ -216,7 +221,6 @@ sequenceDiagram
     Host->>Core: validate + create
     Core-->>Host: handle i zdarzenia
     App->>Host: vm.event(name, callback)
-    App->>Host: vm.mount("display", canvas)
     App->>Host: vm.run()
     Host->>Core: set_backend + start
     Host->>QEMU: qemu-system-x86_64.wasm + options
@@ -249,20 +253,21 @@ stateDiagram-v2
 
 ### Filesystem i firmware
 
-- `vm.fs.read(path)` oraz `vm.fs.readText(path)` czytają pliki z filesystemu
-  gościa przez QEMU virtfs/9p.
-- `config.filesystem` przyjmuje `basefs` + `baseurl` albo `proxy_url`.
-- `config.firmware` przyjmuje `auto`/`bios`/`uefi`. Oba tryby (BIOS via SeaBIOS
-  oraz UEFI via OVMF) są obsługiwane przez backend QEMU WASM.
+- `vm.fs.read(path)` oraz `vm.fs.readText(path)` czytają pliki wstrzyknięte do
+  filesystemu Emscriptena (kernel, rootfs, BIOS) — backend nie używa virtfs/9p.
+- `config.filesystem` jest akceptowany przez walidator (`basefs` + `baseurl`
+  albo `proxy_url`), ale QEMU ładuje media z rozwiązanych adresów URL.
+- `config.firmware` przyjmuje `auto`/`bios`/`uefi`. Przykład używa SeaBIOS;
+  UEFI wymaga plików OVMF, które nie są częścią pobranych assetów.
 
 ### Szybki start
 
 ```bash
-npm run qemu-assets  # QEMU WASM artifacts (wymaga Docker + sieć)
+npm run qemu-assets  # QEMU WASM + guest (wymaga Docker + sieć)
 npm run build        # C3 → WASM
-npm run fixture      # NASM → boot.flp
-npm test             # testy C3 + integracja QEMU WASM
-npm run debug        # serwer HTTP przykładu
+npm test             # testy C3 + integracja ABI z atrapą QEMU
+npm run debug        # serwer HTTP z nagłówkami COOP/COEP (WSL/Git Bash)
+npm run debug:win    # to samo z PowerShella na Windowsie
 ```
 
 Szczegółowa instrukcja uruchomienia na Windowsie (WSL + Git Bash): [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#jak-odpalić-na-windowsie-wsl--git-bash).

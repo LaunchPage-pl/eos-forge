@@ -18,28 +18,33 @@ const SIGNATURES = {
 	mouse: 'iiiii',
 };
 const FIELD_ORDER = Object.keys(SIGNATURES);
-const BOOT_ORDERS = [0, 0x231, 0x213, 0x123]; // auto, floppy, cdrom, hdd
+const BOOT_ORDERS = ['auto', 'floppy', 'cdrom', 'hdd'];
 
 async function makeEmulatorOptions(state) {
 	const config = state.config;
 	const options = {
-		// QEMU WASM artifact paths resolved from config.qemu_wasm_dir
+		// QEMU WASM artifact paths resolved from config.qemu_wasm / qemu_js
 		qemu_wasm: await state.resolve(config.qemu_wasm),
 		qemu_js: await state.resolve(config.qemu_js),
 		memory_size: config.memory,
 		vga_memory_size: config.vga_memory || 8 * 1024 * 1024,
-		boot_order: BOOT_ORDERS[config.boot_order || 0],
+		boot_order: BOOT_ORDERS[config.boot_order] || config.boot_order || 'auto',
 		disable_keyboard: config.keyboard === false,
 		disable_mouse: config.mouse === false,
 		autostart: false,
 	};
 	if (state.screen) options.screen = { container: state.screen };
 
-	// Attach media as QEMU drives
-	for (const media of config.media || []) {
-		const image = { url: await state.resolve(media.url) };
-		if (media.async) image.async = true;
-		options[media.type] = image;
+	// Attach media as QEMU drives. Keep both the list (used by the wrapper to
+	// build -drive/-cdrom arguments) and per-type aliases for compatibility.
+	if (config.media?.length) {
+		options.media = [];
+		for (const media of config.media) {
+			const entry = { type: media.type, url: await state.resolve(media.url) };
+			if (media.async) entry.async = true;
+			options.media.push(entry);
+			options[media.type] = entry;
+		}
 	}
 
 	// Kernel/initrd boot (QEMU -kernel/-initrd)
@@ -75,9 +80,14 @@ function makeCallbacks(state) {
 		init(handle) {
 			state.handle = handle;
 			if (!state.emu) {
-				state.optionsPromise = makeEmulatorOptions(state)
-					.then(async (options) => {
-						state.optionsPromise = null;
+				// Construct the emulator and load the QEMU module as soon as the
+				// machine starts. Waiting for readyPromise here would deadlock:
+				// that promise resolves on 'emulator-loaded', which is only
+				// emitted once init() has actually run.
+				state.optionsPromise = (async () => {
+					try
+					{
+						const options = await makeEmulatorOptions(state);
 						const qemuModuleWrapper = await import(state.qemuModuleUrl);
 						const QemuMachine = qemuModuleWrapper.default || qemuModuleWrapper;
 						state.emu = new QemuMachine({
@@ -86,11 +96,15 @@ function makeCallbacks(state) {
 							...options,
 						});
 						state.attachListeners(state.emu);
-					})
-					.catch((error) => {
-						state.readyReject?.(error);
-						throw error;
-					});
+						await state.emu.init();
+					}
+					finally
+					{
+						state.optionsPromise = null;
+					}
+				})().catch((error) => {
+					state.readyReject?.(error);
+				});
 			}
 			return 0;
 		},
@@ -99,7 +113,7 @@ function makeCallbacks(state) {
 			return 0;
 		},
 		pause() {
-			void Promise.resolve(state.emu.stop());
+			void Promise.resolve(state.emu?.stop());
 			return 0;
 		},
 		resume() {
@@ -107,7 +121,7 @@ function makeCallbacks(state) {
 			return 0;
 		},
 		stop() {
-			void Promise.resolve(state.emu.stop());
+			void Promise.resolve(state.emu?.stop());
 			return 0;
 		},
 		destroy() {
