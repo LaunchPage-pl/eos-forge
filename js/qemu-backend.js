@@ -22,10 +22,13 @@ const BOOT_ORDERS = ['auto', 'floppy', 'cdrom', 'hdd'];
 
 async function makeEmulatorOptions(state) {
 	const config = state.config;
+	const qemuWasm = state.qemuWasmPath || (config.qemu_wasm ? await state.resolve(config.qemu_wasm) : undefined);
+	const qemuJs = state.qemuJsPath || (config.qemu_js ? await state.resolve(config.qemu_js) : undefined);
 	const options = {
-		// QEMU WASM artifact paths resolved from config.qemu_wasm / qemu_js
-		qemu_wasm: await state.resolve(config.qemu_wasm),
-		qemu_js: await state.resolve(config.qemu_js),
+		// QEMU WASM artifact paths. Host-provided paths win so the public SDK
+		// can serve them from /machine/ without leaking paths into system JSON.
+		qemu_wasm: qemuWasm,
+		qemu_js: qemuJs,
 		memory_size: config.memory,
 		vga_memory_size: config.vga_memory || 8 * 1024 * 1024,
 		boot_order: BOOT_ORDERS[config.boot_order] || config.boot_order || 'auto',
@@ -93,6 +96,7 @@ function makeCallbacks(state) {
 						state.emu = new QemuMachine({
 							qemuWasmUrl: state.qemuWasmPath,
 							qemuJsUrl: state.qemuJsPath,
+							qemuWorkerUrl: state.qemuWorkerPath,
 							...options,
 						});
 						state.attachListeners(state.emu);

@@ -20,7 +20,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 QEMU_WASM_REPO="${QEMU_WASM_REPO:-https://github.com/ktock/qemu-wasm.git}"
-QEMU_WASM_COMMIT="${QEMU_WASM_COMMIT:-master}"
+# Pinned so that a published Forge build can be reproduced exactly.
+QEMU_WASM_COMMIT="${QEMU_WASM_COMMIT:-0ef7b4e2814b231705d8371dd7997f5b72e70baf}"
 VENDOR="$ROOT/vendor/qemu_wasm"
 GUEST="$VENDOR/guest"
 
@@ -90,7 +91,12 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Cloning $QEMU_WASM_REPO@$QEMU_WASM_COMMIT ..."
-git clone --quiet --depth 1 --branch "$QEMU_WASM_COMMIT" "$QEMU_WASM_REPO" "$SRC"
+# `--branch` only accepts refs; pinned SHAs need an explicit fetch.
+git clone --quiet --depth 1 "$QEMU_WASM_REPO" "$SRC"
+if [[ "$QEMU_WASM_COMMIT" != "master" && "$QEMU_WASM_COMMIT" != "main" ]]; then
+	git -C "$SRC" fetch --quiet --depth 1 origin "$QEMU_WASM_COMMIT"
+	git -C "$SRC" checkout --quiet --detach FETCH_HEAD
+fi
 
 if [[ "$NEED_QEMU_BUILD" == "1" ]]; then
 	# Patch upstream Dockerfile for moved/unstable zlib URL (zlib.net removes old releases).

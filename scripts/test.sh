@@ -33,4 +33,10 @@ bash scripts/build.sh
 echo "== JS host integration tests =="
 "$NODE_BIN" --test tests/host.test.mjs
 
+echo "== static distribution build =="
+NODE_BIN="$NODE_BIN" SKIP_BUILD=1 bash scripts/build-dist.sh
+
+echo "== Forge SDK and distribution tests =="
+"$NODE_BIN" --test tests/forge.test.mjs
+
 echo "all tests passed"

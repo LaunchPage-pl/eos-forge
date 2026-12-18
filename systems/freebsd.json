@@ -1,0 +1,12 @@
+{
+  "schema": "forge-system/v1",
+  "name": "freebsd-template",
+  "description": "Unbootable configuration template for a FreeBSD guest.",
+  "engine": "qemu-wasm",
+  "memory": 134217728,
+  "template": true,
+  "bootOrder": "hdd",
+  "firmware": "bios",
+  "media": [],
+  "notes": "Forge does not distribute a FreeBSD image. Provide your own lawfully obtained disk or installation image on your own origin, then add a media entry such as {\"type\":\"hda\",\"url\":\"./my-freebsd.img\"} to a copy of this file. Remove \"template\": true only after the image URL is valid."
+}

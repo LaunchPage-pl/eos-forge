@@ -258,18 +258,26 @@ fn bool parse_config(char* json, int len, char* err, int err_len, Config* out)
 		return false;
 	}
 
-	// QEMU WASM requires qemu_wasm and qemu_js artifact paths.
-	String? qemu_wasm = root.get_string("qemu_wasm");
-	if (catch qemu_wasm)
+	// qemu_wasm/qemu_js are optional in config: the host SDK can supply
+	// runtime artifact paths (e.g. /machine/ on the static distribution).
+	// When present they are validated as strings by the JSON parser.
+	if (root.has_key("qemu_wasm"))
 	{
-		set_error(err, err_len, "config: missing 'qemu_wasm'");
-		return false;
+		String? qemu_wasm = root.get_string("qemu_wasm");
+		if (catch qemu_wasm)
+		{
+			set_error(err, err_len, "config: 'qemu_wasm' must be a string");
+			return false;
+		}
 	}
-	String? qemu_js = root.get_string("qemu_js");
-	if (catch qemu_js)
+	if (root.has_key("qemu_js"))
 	{
-		set_error(err, err_len, "config: missing 'qemu_js'");
-		return false;
+		String? qemu_js = root.get_string("qemu_js");
+		if (catch qemu_js)
+		{
+			set_error(err, err_len, "config: 'qemu_js' must be a string");
+			return false;
+		}
 	}
 
 	out.keyboard = true;

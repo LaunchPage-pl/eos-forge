@@ -1,37 +1,36 @@
 # Licenses and third-party notices
 
-## EOS Forge
+## Canonical notice
 
-The repository's own license is in the root `LICENSE` file. This document
-covers only third-party artifacts that are vendored or downloaded by scripts.
+The complete, canonical notice for every Forge / EOS Forge distribution is
+[`THIRD-PARTY.md`](../THIRD-PARTY.md). It is copied verbatim into
+`dist/THIRD-PARTY.md` and must accompany any published binary distribution.
+The older root `THIRD_PARTY_LICENSES.md` is now only a compatibility pointer.
 
-## QEMU WASM (x86_64 backend)
+## Summary
 
-EOS Forge uses [`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm)
-compiled to WebAssembly for x86_64 guest virtualization. QEMU is licensed
-under the GNU General Public License version 2 (GPLv2).
-
-QEMU artifacts (`qemu-system-x86_64.wasm`, `.js`, `.worker.js`, `.data` and
-pc-bios firmware) are **not committed** to this repository. They are produced
-by `scripts/fetch-qemu-assets.sh` (requires Docker + network) or built locally
-with Emscripten.
-
-- Main license: GNU GPLv2 — see upstream `ktock/qemu-wasm`.
-- QEMU includes Berkeley SoftFloat, zstd and other third-party components;
-  their notices are in the upstream QEMU source.
-
-No QEMU binary or source tree is added by EOS Forge itself.
-
-## Build-time tooling
-
-`scripts/fetch-qemu-assets.sh` uses `esbuild` 0.28.2 (MIT License) only as a
-build tool; esbuild is not redistributed in this repository.
-
-## Guest images
-
-Guest operating systems and installation media are **not** included. The
-`examples/*/config.json` configs refer to user-supplied ISO files under
-`images/`.
+- **Forge SDK and EOS Forge core:** GNU GPL-3.0 (root [`LICENSE`](../LICENSE),
+  copied to `dist/LICENSE.txt`).
+- **QEMU / ktock/qemu-wasm:** GPLv2 with per-file exceptions and bundled
+  components under other licenses. It is a *separate component* and is **not**
+  relicensed under GPLv3. GPLv2-only code and GPLv3 are not compatible for a
+  single derivative work; the identified conflict and the separation boundary
+  are documented in [`THIRD-PARTY.md`](../THIRD-PARTY.md).
+- **Pinned QEMU build commit:** `0ef7b4e2814b231705d8371dd7997f5b72e70baf`
+  (`scripts/fetch-qemu-assets.sh`). Anyone distributing the QEMU WASM binaries
+  must also provide the corresponding source and build instructions (GPLv2 §3).
+- **Emscripten glue:** MIT License (upstream headers are kept in `eos.js`,
+  `qemu.js`, `qemu.worker.js`).
+- **Firmware (`pc-bios/`):** SeaBIOS/VGABIOS and ROMs keep their own upstream
+  licenses; they are not GPLv3 relicensed.
+- **Generated guest assets (`bzImage`, `rootfs.bin`):** produced by the upstream
+  `examples/x86_64/image` recipe via `npm run qemu-assets`; Linux and BusyBox
+  are GPL components and their sources must be obtained through that recipe.
+- **Forge does not distribute** Windows installation media, FreeBSD images or
+  any third-party ISO/IMG download URL. The matching `systems/*.json` files are
+  marked as unbootable templates.
+- **Build-time tools** (C3C, Emscripten, Docker, NASM, Python) are not
+  redistributed in `dist/` and keep their own licenses.
 
 The tiny test floppy in `tests/fixtures/boot.flp` is assembled from
 `tests/fixtures/boot.asm` (NASM) and contains only a real-mode boot sector

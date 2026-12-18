@@ -9,7 +9,7 @@
   "vga_bios": "../../vendor/qemu_wasm/pc-bios/vgabios-stdvga.bin",
   "boot_order": "auto",
   "kernel": "../../vendor/qemu_wasm/guest/bzImage",
-  "cmdline": "earlyprintk=ttyS0,115200n8 console=ttyS0,115200n8 root=/dev/vda rootwait ro loglevel=7",
+  "cmdline": "earlyprintk=ttyS0,115200n8 console=ttyS0,115200n8 root=/dev/vda rootwait ro loglevel=7 noapic nolapic acpi=off notsc clocksource=jiffies lpj=1000000",
   "media": [
     {
       "type": "hda",

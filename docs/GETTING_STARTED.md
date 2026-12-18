@@ -5,7 +5,9 @@
 ```bash
 npm run qemu-assets  # raz: QEMU WASM + guest (Docker + sieć)
 npm run build        # C3 → build/eos-forge.wasm + build/eos-forge.cjs
-npm test             # testy ABI z atrapą QEMU
+npm test             # testy ABI + testy SDK i pełny build statyczny
+npm run build:dist   # publikowalny katalog dist/ (Forge SDK + /machine/ + /systems/)
+npm run serve:dist   # lokalny serwer dist/ z nagłówkami COOP/COEP i MIME WASM
 npm run debug        # build + serwer HTTP przykładu (COOP/COEP)
 ```
 
@@ -132,25 +134,26 @@ Gotowa konfiguracja:
 
 - `examples/basic/config.json` — podstawowy przykład QEMU WASM.
 
-### Odczyt filesystemu z JS
+### Odczyt plików z JS (tylko runtime, nie filesystem gościa)
 
-Włącz 9p w konfiguracji:
-
-```json
-"filesystem": {
-  "basefs": "fs/basefs.json",
-  "baseurl": "fs/files"
-}
-```
-
-Po `vm.run()` można czytać pliki gościa:
+`vm.fs.read()` / `vm.fs.readText()` w hoście czytają pliki **wstrzyknięte do
+filesystemu Emscriptena** przed startem (kernel, initrd, BIOS, media), a nie
+pliki z wnętrza działającego gościa:
 
 ```js
-const data = await vm.fs.read('/hello.txt')       // Uint8Array
-const text = await vm.fs.readText('/hello.txt')   // string
+const data = await vm.fs.read('/pack/bzImage')     // Uint8Array
+const text = await vm.fs.readText('/pack/bzImage') // string
 ```
 
-Przykładowy manifest i blob są w `tests/fixtures/fs/`.
+Publiczny SDK udostępnia to samo jako `vm.fs.readStagedAsset()`. Metody
+`vm.fs.readdir()` i `vm.fs.getFile()` są dostępne, ale zawsze odrzucają błąd
+`ForgeUnsupportedError` — QEMU WASM nie ma ogólnego mostu do filesystemu gościa.
+Klucze `config.filesystem` (`basefs`/`baseurl`, `proxy_url`) są akceptowane przez
+walidator C3, ale backend QEMU nie implementuje 9p/virtfs; nie dają one dostępu
+do plików gościa.
+
+Własny system JSON dla publicznego SDK twórz wg schematu `forge-system/v1`
+([`systems/schema.json`](../systems/schema.json), [dokumentacja](index.html#custom)).
 
 ## Co powinieneś zobaczyć
 
@@ -178,12 +181,16 @@ komunikat `EOS FORGE BOOT OK` z `tests/fixtures/boot.asm` przez zdarzenia `seria
 | `cannot fetch .../guest/bzImage` | Uruchom `npm run qemu-assets` — buduje kernel i rootfs gościa. |
 | `qemu.wasm download error` | Uruchom `npm run qemu-assets`, aby pobrać artefakty QEMU WASM. |
 | Brak zdarzeń | Zarejestruj `vm.event(...)` przed `vm.run()`; wcześniejsze zdarzenia są buforowane w hoście. |
-| `eos.fs.read: filesystem is not available` | Dodaj `config.filesystem` i wywołuj `vm.fs.read()` po `vm.run()`. |
-| `config: missing 'qemu_wasm'` | Dodaj ścieżki `qemu_wasm` i `qemu_js` do configu (artefakty z `npm run qemu-assets`). |
+| `eos.fs.read: filesystem is not available` | Klucze `filesystem` nie włączają 9p w backendzie QEMU. `vm.fs.read()` czyta tylko pliki wstrzyknięte do runtime (`/pack/...`). |
+| `ForgeUnsupportedError: vm.fs.getFile ...` | To oczekiwany rezultat: QEMU WASM nie ma generycznego dostępu do fs gościa. Użyj `vm.fs.readStagedAsset()`. |
+| `system ... is a template and cannot be started` | `freebsd.json`/`windows.json` to nieuruchamialne szablony. Skopiuj plik, dodaj własne `kernel`/`media` i usuń `"template": true`. |
+| `unknown keys are not allowed` | Publiczny schemat `forge-system/v1` jest ścisły — usuń klucze z wewnętrznego configu C3 (`qemu_wasm`, `bios`, …). |
 
 ## Dokumenty powiązane
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — diagramy warstw, sekwencji i stanów.
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) — co jest zaimplementowane i gdzie.
 - [ABI.md](ABI.md) — kontrakt WASM i schemat konfiguracji.
-- [LICENSES.md](LICENSES.md) — licencje zależności.
+- [index.html](index.html) — publiczna dokumentacja SDK (`Forge.create`, zdarzenia, systemy).
+- [DEPLOYMENT.md](DEPLOYMENT.md) — budowa i hosting `dist/`.
+- [LICENSES.md](LICENSES.md) — skrót licencji; kanoniczna notatka: [THIRD-PARTY.md](../THIRD-PARTY.md).

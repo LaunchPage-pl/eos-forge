@@ -1,6 +1,7 @@
 # Build output
 /build/
 /out/
+/dist/
 
 # Generated guest fixture (assembled from tests/fixtures/boot.asm)
 /tests/fixtures/boot.flp

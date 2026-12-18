@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forge documentation — Launch machine on your page for free.</title>
+<style>
+	:root { color-scheme: dark; --bg:#0e1117; --panel:#171b24; --line:#2b3240; --text:#e6e9ef; --muted:#9aa4b2; --accent:#7dd3fc; }
+	* { box-sizing:border-box; }
+	body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 system-ui,-apple-system,Segoe UI,sans-serif; }
+	header { padding:3rem 1.25rem 2rem; border-bottom:1px solid var(--line); background:linear-gradient(160deg,#122033,#0e1117); }
+	header h1 { margin:0; font-size:clamp(2rem,6vw,3.4rem); letter-spacing:-.03em; }
+	header p.tagline { color:var(--accent); font-size:1.2rem; margin:.4rem 0 0; }
+	header p.meta { color:var(--muted); margin:.8rem 0 0; }
+	nav { display:flex; flex-wrap:wrap; gap:.5rem; padding:1rem 1.25rem; border-bottom:1px solid var(--line); }
+	nav a { color:var(--accent); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:.25rem .7rem; font-size:.875rem; }
+	main { max-width:60rem; margin:0 auto; padding:1.5rem 1.25rem 5rem; }
+	section { padding:2rem 0; border-bottom:1px solid var(--line); }
+	h2 { margin-top:0; font-size:1.6rem; }
+	h3 { margin-top:1.6rem; font-size:1.15rem; }
+	code, pre { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+	code { background:#202634; padding:.1rem .35rem; border-radius:4px; font-size:.9em; }
+	pre { background:#080b10; border:1px solid var(--line); border-radius:8px; padding:1rem; overflow:auto; font-size:.875rem; line-height:1.5; }
+	pre code { background:none; padding:0; }
+	table { width:100%; border-collapse:collapse; font-size:.9rem; }
+	th, td { text-align:left; border-bottom:1px solid var(--line); padding:.5rem; vertical-align:top; }
+	th { color:var(--accent); }
+	.note { border-left:4px solid var(--accent); padding:.5rem 1rem; background:var(--panel); border-radius:0 6px 6px 0; }
+	.warn { border-left-color:#fbbf24; }
+	footer { padding:2rem 1.25rem; border-top:1px solid var(--line); color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+	<h1>Forge</h1>
+	<p class="tagline">Launch machine on your page for free.</p>
+	<p class="meta">Static SDK: <code>https://forge.launchpage.pl/forge.js</code> · Version 1.0 · English documentation</p>
+</header>
+<nav aria-label="Sections">
+	<a href="#what">1. What Forge is</a><a href="#how">2. How it works</a><a href="#install">3. Install SDK</a>
+	<a href="#create">4. Create a VM</a><a href="#lifecycle">5. Lifecycle</a><a href="#events">6. Events</a>
+	<a href="#display">7. Display</a><a href="#filesystem">8. Filesystem</a><a href="#custom">9. Custom systems</a>
+	<a href="#browser">10. Browser support</a><a href="#licensing">11. Licensing</a><a href="#hosting">Hosting</a>
+</nav>
+<main>
+<section id="what">
+	<h2>1. What Forge is</h2>
+	<p>Forge is a browser-based machine virtualization platform delivered as a JavaScript SDK. A website can embed Forge and let each visitor run a virtual machine locally in their own browser. All emulation happens in the visitor's browser using WebAssembly.</p>
+	<p>Launchpage distributes <strong>static assets only</strong>: the SDK, the EOS Forge core, a QEMU WebAssembly build and system JSON files. There is no backend, no database, no session service and no server-side VM execution. Forge never sends guest state to a server.</p>
+	<div class="note">Forge is the product name. EOS Forge is the underlying core and QEMU WebAssembly is a separately licensed third-party engine.</div>
+</section>
+
+<section id="how">
+	<h2>2. How it works</h2>
+	<pre><code>your page  --&gt;  /forge.js (SDK)  --&gt;  /machine/eos.wasm (C3 core)
+                                   |        |
+                                   |        +-- machine lifecycle, validation, events
+                                   |
+                                   +--&gt; /machine/qemu.wasm + /machine/qemu.js
+                                              |  (Emscripten pthread Web Workers)
+                                              +-- guest kernel / disk from /machine/guest/</code></pre>
+	<p>The SDK downloads and validates a system JSON file, builds an internal engine configuration and calls the existing EOS Forge host API. The host registers the QEMU adapter through a small C ABI (backend vtable), and QEMU performs the actual x86_64 emulation. Core events are polled and delivered to your callbacks; no Worker or Emscripten detail is part of the public API.</p>
+	<p>The engine bridge uses a documented internal event protocol (<code>emulator-ready</code>, <code>emulator-loaded</code>, <code>emulator-started</code>, <code>emulator-stopped</code>, <code>download-error</code>, <code>error</code>, <code>serial0-output-byte</code>). The SDK translates it into Forge events such as <code>ready</code>, <code>boot</code> and <code>serial</code>.</p>
+</section>
+
+<section id="install">
+	<h2>3. Install and use the SDK</h2>
+	<h3>ES module (recommended; canonical URL)</h3>
+	<pre><code>&lt;script type="module"&gt;
+  import Forge from "https://forge.launchpage.pl/forge.js";
+  console.log(Forge.version); // window.Forge is also defined
+&lt;/script&gt;</code></pre>
+	<h3>Classic script (global API)</h3>
+	<pre><code>&lt;script src="https://forge.launchpage.pl/forge.global.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  console.log(window.Forge.version);
+&lt;/script&gt;</code></pre>
+	<div class="note warn"><strong>Which file?</strong> A single JavaScript file cannot be both a classic <code>&lt;script&gt;</code> (which rejects <code>export</code> syntax) and a native ES module with a default export. <code>/forge.js</code> is the canonical ES module and also sets <code>window.Forge</code>. Use <code>/forge.global.js</code> only for classic scripts. Both are generated from the same source; <code>/forge.esm.js</code> is a compatibility alias of <code>/forge.js</code>.</div>
+	<p>No npm install is required. Runtime assets are always loaded from the SDK origin's <code>/machine/</code> directory; a system JSON file cannot change their URLs or inject JavaScript.</p>
+</section>
+
+<section id="create">
+	<h2>4. Create a virtual machine</h2>
+	<pre><code>const vm = await Forge.create({
+  system: "https://forge.launchpage.pl/systems/linux.json"
+});</code></pre>
+	<p><code>system</code> may be an absolute HTTP(S) URL or a path relative to the SDK origin (for example <code>"/systems/linux.json"</code>). The file must pass the shared <code>forge-system/v1</code> schema. Download failures, invalid JSON and schema errors reject with <code>ForgeConfigError</code> or <code>ForgeResourceError</code>.</p>
+	<p>Available published systems: <code>/systems/linux.json</code> (reference guest generated from this repository), <code>/systems/freebsd.json</code> and <code>/systems/windows.json</code> (clearly marked, unbootable templates — Forge does not distribute FreeBSD or Windows media).</p>
+</section>
+
+<section id="lifecycle">
+	<h2>5. Start, pause, resume and stop</h2>
+	<pre><code>await vm.start();   // READY -&gt; RUNNING (starts QEMU and the guest)
+await vm.pause();   // RUNNING -&gt; PAUSED
+await vm.resume();  // PAUSED -&gt; RUNNING
+await vm.stop();    // any active state -&gt; STOPPED
+await vm.destroy(); // optional: release WASM buffers and listeners</code></pre>
+	<table>
+		<tr><th>State</th><th>Meaning</th></tr>
+		<tr><td>ready</td><td>Machine created; no guest running yet.</td></tr>
+		<tr><td>running</td><td>Guest execution started.</td></tr>
+		<tr><td>paused</td><td>Execution suspended by the QEMU adapter.</td></tr>
+		<tr><td>stopped</td><td>Guest stopped; the machine can be started again.</td></tr>
+		<tr><td>error</td><td>Engine or backend startup failed.</td></tr>
+	</table>
+	<p>Methods reject with a <code>ForgeError</code> subclass when the state transition is invalid. <code>vm.state()</code> returns the current state name.</p>
+</section>
+
+<section id="events">
+	<h2>6. VM events</h2>
+	<pre><code>vm.on("boot", (event) =&gt; console.log(event.message, event.code));
+vm.on("serial", (event) =&gt; processConsoleByte(event.message));
+vm.on("error", (event) =&gt; console.error(event.message));
+vm.on("*", (event) =&gt; console.log(event.type, event.message));
+
+function onlyOnce(event) { console.log(event.message); }
+vm.on("ready", onlyOnce);
+vm.off("ready", onlyOnce);</code></pre>
+	<p>Event objects contain <code>type</code>/<code>name</code>, numeric <code>code</code>, and <code>message</code> (also available as <code>msg</code>). <code>on()</code> returns an unsubscribe function. Events emitted during initialization are replayed to listeners registered later.</p>
+	<table>
+		<tr><th>Event</th><th>Meaning</th></tr>
+		<tr><td>ready</td><td>QEMU module initialized.</td></tr>
+		<tr><td>boot</td><td>Guest execution started.</td></tr>
+		<tr><td>state</td><td>Lifecycle change; <code>code</code> is the numeric state.</td></tr>
+		<tr><td>serial</td><td>One byte from the emulated COM1 serial console; <code>code</code> is the byte value.</td></tr>
+		<tr><td>warning / error</td><td>Configuration, download or engine problem.</td></tr>
+		<tr><td>display / input / backend</td><td>Low-level core notifications; normally not needed by applications.</td></tr>
+	</table>
+</section>
+
+<section id="display">
+	<h2>7. VM display and input</h2>
+	<pre><code>const container = document.querySelector("#console");
+vm.display.mount(container);  // renders the guest serial console into a &lt;pre&gt;
+
+vm.display.capabilities;      // { framebuffer:false, serialConsole:true,
+                              //   keyboard:false, mouse:false }</code></pre>
+	<p>The bundled QEMU WebAssembly build runs headless (<code>-nographic</code>). There is <strong>no framebuffer, canvas, VGA output or graphical input</strong> in version 1. <code>display.mount()</code> is a real serial-console view, not a fake canvas: it appends a <code>&lt;pre&gt;</code> to the element you pass and writes guest COM1 output into it. Call <code>display.unmount()</code> to detach.</p>
+	<p>Keyboard scancode and mouse forwarding are not implemented by the upstream headless build, so no input API is exposed. Do not expect GUI operating systems to be usable through this SDK yet.</p>
+</section>
+
+<section id="filesystem">
+	<h2>8. Filesystem API (limited)</h2>
+	<pre><code>vm.fs.capabilities;              // guestFilesystem:false
+await vm.fs.getFile("/etc/passwd");   // rejects ForgeUnsupportedError
+await vm.fs.readdir("/etc");          // rejects ForgeUnsupportedError
+
+// Runtime-staged assets only (kernel, initrd, firmware, media):
+const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
+	<p>QEMU WebAssembly does not provide a generic guest filesystem bridge. <code>readdir()</code> and <code>getFile()</code> are therefore exposed but always reject with <code>ForgeUnsupportedError</code> — they are not simulated. <code>readStagedAsset()</code> reads files that Forge injected into the Emscripten virtual filesystem before boot; it does not read files from inside the running guest.</p>
+	<div class="note warn">The older EOS Forge documents mention a 9p/<code>basefs</code> guest bridge. That configuration is accepted by the C3 validator but is not implemented in the QEMU adapter. Forge does not claim it works.</div>
+</section>
+
+<section id="custom">
+	<h2>9. Custom system JSON</h2>
+	<p>Copy one of the files under <code>/systems/</code> and host it on your own HTTPS origin. Validation is strict: unknown keys are rejected, so configuration files cannot inject runtime paths or executable JavaScript.</p>
+	<pre><code>{
+  "schema": "forge-system/v1",
+  "name": "my-linux",
+  "description": "My own disk image",
+  "engine": "qemu-wasm",
+  "memory": 134217728,
+  "bootOrder": "hdd",
+  "firmware": "bios",
+  "media": [{ "type": "hda", "url": "./my-disk.img" }],
+  "display": { "width": 720, "height": 400, "depth": 32 }
+}</code></pre>
+	<table>
+		<tr><th>Field</th><th>Rule</th></tr>
+		<tr><td><code>schema</code>, <code>engine</code></td><td>Must be <code>forge-system/v1</code> and <code>qemu-wasm</code>.</td></tr>
+		<tr><td><code>name</code></td><td>1–63 characters.</td></tr>
+		<tr><td><code>memory</code></td><td>Power of two, 16 MiB–1 GiB.</td></tr>
+		<tr><td><code>bootOrder</code></td><td><code>auto</code>, <code>floppy</code>, <code>cdrom</code> or <code>hdd</code>.</td></tr>
+		<tr><td><code>media</code></td><td>At most 8 entries; types <code>fda</code>, <code>fdb</code>, <code>cdrom</code>, <code>hda</code>, <code>hdb</code>, <code>multiboot</code>.</td></tr>
+		<tr><td><code>kernel</code>, <code>initrd</code></td><td>Optional HTTP(S) URLs for direct kernel boot.</td></tr>
+		<tr><td><code>template</code></td><td><code>true</code> marks a deliberately unbootable, documentation-only configuration.</td></tr>
+	</table>
+	<p>Resource URLs must be HTTPS (plain HTTP is allowed only for <code>localhost</code>), must not contain credentials and must not use <code>file:</code>, <code>data:</code>, <code>javascript:</code> or similar schemes. Downloads are bounded: system JSON 256 KiB, firmware 16 MiB, kernel/initrd 64 MiB, media 512 MiB, with a 30-second timeout. Use <code>Forge.validateSystem(json)</code> to check a configuration before publishing it.</p>
+</section>
+
+<section id="browser">
+	<h2>10. Browser compatibility and limitations</h2>
+	<p>Forge v1 targets modern Chromium-based browsers. Required features: WebAssembly, <code>fetch</code>, <code>AbortController</code>, ES2020 and Web Workers. The upstream QEMU build uses Emscripten pthreads and <code>SharedArrayBuffer</code>, so the <em>embedding page</em> must be cross-origin isolated with both headers:</p>
+	<pre><code>Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp</code></pre>
+	<p>Firefox and Safari are not verified in v1; pthread/WebAssembly support and cross-origin isolation requirements differ between them. Test on your target browsers before shipping.</p>
+	<ul>
+		<li>x86_64 guests only; headless serial console, no framebuffer or GUI input.</li>
+		<li>No networking, audio, VirtIO GPU, save/restore or generic guest filesystem access.</li>
+		<li>UEFI/OVMF is not implemented in the current QEMU adapter; only BIOS boot is accepted.</li>
+		<li>Maximum 8 machines per core instance; events are bounded (128 queued messages).</li>
+		<li>Cross-origin SDK use requires CORS and <code>Cross-Origin-Resource-Policy: cross-origin</code> on static assets (provided in <code>_headers</code> / <code>.htaccess</code>).</li>
+	</ul>
+</section>
+
+<section id="licensing">
+	<h2>11. Licensing and third-party components</h2>
+	<p>EOS Forge and the Forge SDK are distributed under <strong>GNU GPL-3.0</strong> (see <code>/LICENSE.txt</code> in the static distribution or the root <code>LICENSE</code> in the source repository). QEMU WebAssembly is a separate component and retains its <strong>upstream GPLv2</strong> license (plus per-file exceptions); it is not relicensed under GPLv3. GPLv2-only and GPLv3 are not license-compatible for a combined derivative work — Forge keeps QEMU as an independently distributed component and documents the conflict in <code>/THIRD-PARTY.md</code>.</p>
+	<p>Emscripten-generated glue is covered by the Emscripten MIT license; SeaBIOS and other firmware retain their upstream licenses. Guest operating systems and installation media are not distributed by Forge. Distributions of QEMU binaries must include the corresponding source and build instructions from <code>ktock/qemu-wasm</code> and upstream QEMU, as described in <code>/THIRD-PARTY.md</code>.</p>
+</section>
+
+<section id="hosting">
+	<h2>Hosting the static distribution</h2>
+	<p>Build with <code>npm run qemu-assets &amp;&amp; npm run build:dist</code>, then upload the entire <code>dist/</code> directory. Keep the public paths <code>/forge.js</code>, <code>/machine/</code>, <code>/systems/</code> and <code>/docs/</code> unchanged. Serve <code>.wasm</code> as <code>application/wasm</code>, send CORS/CORP headers for cross-origin SDK use, and require HTTPS. Example host configurations are included as <code>dist/_headers</code> and <code>dist/.htaccess</code>. See <code>DEPLOYMENT.md</code> in this directory for details.</p>
+	<pre><code>https://forge.launchpage.pl/
+├── forge.js          (ES module + window.Forge)
+├── forge.global.js   (classic script)
+├── forge.esm.js      (alias)
+├── machine/
+│   ├── eos.wasm        (EOS Forge core)
+│   ├── qemu.wasm       (QEMU, GPLv2, separate component)
+│   ├── qemu.js / qemu.worker.js
+│   ├── eos.js / eos.cjs / eos-host.js / qemu-*.js
+│   ├── pc-bios/
+│   └── guest/
+├── docs/index.html
+└── systems/{linux,freebsd,windows,schema}.json</code></pre>
+</section>
+</main>
+<footer>Forge — Launch machine on your page for free. · <a href="https://forge.launchpage.pl/">forge.launchpage.pl</a></footer>
+</body>
+</html>

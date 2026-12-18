@@ -4,6 +4,17 @@ All exported functions use 32-bit C integers and UTF-8 strings. Pointers are
 addresses in the Emscripten module heap. The C3 source in `src/api.c3` is the
 authority; this document is the host contract.
 
+There are **two distinct config schemas**:
+
+- the **internal core config** below (`version: 1`, snake_case keys) is passed
+  to `eos_config_validate()` / `eos_machine_create()`. The Forge SDK builds it
+  internally from a validated system file and forces all engine/WASM paths to
+  the SDK's `/machine/` origin;
+- the **public system schema** `forge-system/v1` (camelCase keys) is what
+  websites and `/systems/*.json` files use. Its canonical machine-readable form
+  is [`systems/schema.json`](../systems/schema.json), and it is documented in
+  the [public SDK docs](index.html#custom).
+
 ## Exported functions
 
 | Function | Description |
@@ -113,13 +124,19 @@ The upstream QEMU WASM build is headless: it boots with `-nographic`, so guest
 output arrives through `serial` events rather than a framebuffer/canvas.
 
 Required: `version` (must be `1`), `name` (1..63 characters), `memory`
-(power of two, 16 MiB..1 GiB), `qemu_wasm`, `qemu_js`. Optional `vga_memory`
-must be a power of two in 1..64 MiB. `boot_order` accepts `auto`, `floppy`,
-`cdrom` or `hdd`.
+(power of two, 16 MiB..1 GiB). `qemu_wasm` and `qemu_js` are **optional**: when
+present they must be strings, but a host SDK may supply the artifact paths
+instead (the public Forge SDK always does, from `/machine/`). Optional
+`vga_memory` must be a power of two in 1..64 MiB. `boot_order` accepts `auto`,
+`floppy`, `cdrom` or `hdd`.
 Media types: `fda`, `fdb`, `cdrom`, `hda`, `hdb`, `bzimage`, `initrd`,
 `multiboot` (at most 8 entries). Unknown top-level keys emit a warning but do
 not fail validation. The optional `comment` string is explicitly accepted for
 human notes in example configs and produces no warning.
+
+The public `forge-system/v1` schema is stricter: unknown keys are rejected,
+URLs must be HTTPS (loopback HTTP allowed), `firmware` is limited to `bios`,
+and resource downloads are size-bounded.
 
 ### Firmware selection
 
@@ -128,9 +145,10 @@ SeaBIOS-compatible path. The value `uefi` requires `ovmf_code` and `ovmf_vars`
 paths pointing to QEMU pc-bios images; without them validation fails with an
 explicit error.
 
-### Filesystem bridge (9p)
+### Filesystem bridge (9p) — validator only
 
-The optional `filesystem` object accepts exactly one of these forms:
+The optional `filesystem` object is **accepted by the C3 validator** in exactly
+one of these forms:
 
 - `basefs` + `baseurl` — a JSON filesystem manifest and the directory that
   stores its content-addressed blobs. Paths are resolved relative to the config
@@ -139,12 +157,18 @@ The optional `filesystem` object accepts exactly one of these forms:
 
 `bzimage_initrd_from_filesystem` may only be `true` when `basefs` is present.
 
-The JS host exposes the loaded 9p filesystem as:
+**No 9p/virtfs bridge is implemented by the QEMU WASM adapter.** These keys do
+not give the guest a readable filesystem through Forge. `vm.fs.read()` and
+`vm.fs.readText()` in the JS host read files that were *staged into the
+Emscripten runtime* (`/pack/...`: kernel, initrd, BIOS, media), not files inside
+the running guest:
 
 ```js
-const bytes = await vm.fs.read('/etc/hostname')       // Uint8Array
-const text = await vm.fs.readText('/etc/hostname')    // string
+const bytes = await vm.fs.read('/pack/bzImage')       // Uint8Array
+const text = await vm.fs.readText('/pack/bzImage')    // string
 ```
 
-Calls made before `vm.run()` or without a configured filesystem throw a clear
-error; they never return an empty mock payload.
+The public SDK exposes the same capability as `vm.fs.readStagedAsset()`. Its
+`vm.fs.readdir()` and `vm.fs.getFile()` methods are deliberately exposed but
+always reject with `ForgeUnsupportedError`; they never return faked guest files.
+Calls made before `vm.run()` or for unstaged paths throw a clear error.

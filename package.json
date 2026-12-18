@@ -8,11 +8,14 @@
   "scripts": {
     "qemu-assets": "bash scripts/fetch-qemu-assets.sh",
     "build": "bash scripts/build.sh",
+    "build:dist": "bash scripts/build-dist.sh",
+    "serve:dist": "python3 scripts/serve.py --directory dist --port 8080 --bind 127.0.0.1",
     "fixture": "bash scripts/fixtures.sh",
     "debug": "bash debug-start.sh",
     "debug:win": "powershell -ExecutionPolicy Bypass -File debug-start.ps1",
     "test": "bash scripts/test.sh",
     "test:core": "c3c test eos-forge-native",
-    "test:host": "bash scripts/build.sh && node --test tests/host.test.mjs"
+    "test:host": "bash scripts/build.sh && node --test tests/host.test.mjs",
+    "test:forge": "bash scripts/build-dist.sh && node --test tests/forge.test.mjs"
   }
 }

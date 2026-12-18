@@ -12,6 +12,14 @@
 // a minimal PTY shim that forwards writes as serial events; no xterm needed.
 
 const PACK_DIR = '/pack';
+const DEFAULT_ASSET_TIMEOUT_MS = 30_000;
+// Bounded downloads: a hostile system JSON must not be able to make the
+// browser cache an unbounded guest image.
+const ASSET_LIMITS = Object.freeze({
+	firmware: 16 * 1024 * 1024,
+	kernel: 64 * 1024 * 1024,
+	media: 512 * 1024 * 1024,
+});
 
 function joinPath(dir, name) {
 	return `${dir.replace(/\/$/, '')}/${name.replace(/^\//, '')}`;
@@ -41,22 +49,57 @@ export default class QemuMachine {
 		}
 	}
 
-	async _fetch(url, path, files, optional = false) {
+	// `options` may be a boolean for the legacy `optional` argument.
+	async _fetch(url, path, files, options = {}) {
+		const settings = typeof options === 'boolean' ? { optional: options } : options;
+		const optional = Boolean(settings.optional);
+		const maxBytes = settings.maxBytes || ASSET_LIMITS.media;
+		const timeoutMs = settings.timeoutMs || DEFAULT_ASSET_TIMEOUT_MS;
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(new Error('download timeout')), timeoutMs);
 		let response;
 		try {
-			response = await fetch(url);
+			response = await fetch(url, { signal: controller.signal, mode: 'cors', credentials: 'omit' });
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			const declared = Number(response.headers?.get?.('content-length'));
+			if (Number.isFinite(declared) && declared > maxBytes) {
+				throw new Error(`asset is too large (${declared} > ${maxBytes} bytes)`);
+			}
+			let bytes;
+			if (response.body && typeof response.body.getReader === 'function') {
+				const reader = response.body.getReader();
+				const chunks = [];
+				let total = 0;
+				for (;;) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+					total += chunk.length;
+					if (total > maxBytes) {
+						controller.abort();
+						throw new Error(`asset exceeds the ${maxBytes} byte limit`);
+					}
+					chunks.push(chunk);
+				}
+				bytes = new Uint8Array(total);
+				let offset = 0;
+				for (const chunk of chunks) {
+					bytes.set(chunk, offset);
+					offset += chunk.length;
+				}
+			} else {
+				bytes = new Uint8Array(await response.arrayBuffer());
+				if (bytes.length > maxBytes) throw new Error(`asset exceeds the ${maxBytes} byte limit`);
+			}
+			files.push({ path, bytes });
 		} catch (error) {
 			if (optional) return;
-			this._emit('download-error', { file_name: url, error });
-			throw error;
+			const detail = { file_name: url, error };
+			this._emit('download-error', detail);
+			throw new Error(`cannot fetch ${url}: ${error.message}`, { cause: error });
+		} finally {
+			clearTimeout(timer);
 		}
-		if (!response.ok) {
-			if (optional) return;
-			const error = new Error(`cannot fetch ${url}: HTTP ${response.status}`);
-			this._emit('download-error', { file_name: url, error });
-			throw error;
-		}
-		files.push({ path, bytes: new Uint8Array(await response.arrayBuffer()) });
 	}
 
 	// Minimal stand-in for xterm-pty. QEMU writes the guest console to fd 1,
@@ -108,16 +151,24 @@ export default class QemuMachine {
 		args.push('-nographic');
 
 		if (o.bios?.url) {
-			await this._fetch(o.bios.url, joinPath(PACK_DIR, 'bios-256k.bin'), files);
+			await this._fetch(o.bios.url, joinPath(PACK_DIR, 'bios-256k.bin'), files, {
+				maxBytes: ASSET_LIMITS.firmware,
+			});
 			// SeaBIOS needs these optional ROMs from the same pc-bios directory.
 			// In particular linuxboot_dma.bin is required for -kernel handoff;
 			// without it SeaBIOS falls back to booting from the disk image.
 			const biosDir = o.bios.url.replace(/[^/]+$/, '');
 			for (const rom of ['kvmvapic.bin', 'linuxboot_dma.bin', 'efi-e1000.rom']) {
-				await this._fetch(`${biosDir}${rom}`, joinPath(PACK_DIR, rom), files, true);
+				await this._fetch(`${biosDir}${rom}`, joinPath(PACK_DIR, rom), files, {
+					optional: true, maxBytes: ASSET_LIMITS.firmware,
+				});
 			}
 		}
-		if (o.vga_bios?.url) await this._fetch(o.vga_bios.url, joinPath(PACK_DIR, 'vgabios-stdvga.bin'), files);
+		if (o.vga_bios?.url) {
+			await this._fetch(o.vga_bios.url, joinPath(PACK_DIR, 'vgabios-stdvga.bin'), files, {
+				maxBytes: ASSET_LIMITS.firmware,
+			});
+		}
 		args.push('-L', `${PACK_DIR}/`);
 
 		const bootLetters = { auto: null, floppy: 'a', cdrom: 'd', hdd: 'c' };
@@ -125,28 +176,33 @@ export default class QemuMachine {
 		if (bootLetter) args.push('-boot', `order=${bootLetter}`);
 
 		if (o.kernel?.url) {
-			await this._fetch(o.kernel.url, joinPath(PACK_DIR, 'bzImage'), files);
+			await this._fetch(o.kernel.url, joinPath(PACK_DIR, 'bzImage'), files, {
+				maxBytes: ASSET_LIMITS.kernel,
+			});
 			args.push('-kernel', joinPath(PACK_DIR, 'bzImage'));
 		}
 		if (o.initrd?.url) {
-			await this._fetch(o.initrd.url, joinPath(PACK_DIR, 'initrd'), files);
+			await this._fetch(o.initrd.url, joinPath(PACK_DIR, 'initrd'), files, {
+				maxBytes: ASSET_LIMITS.initrd,
+			});
 			args.push('-initrd', joinPath(PACK_DIR, 'initrd'));
 		}
 		if (o.cmdline) args.push('-append', String(o.cmdline));
 
 		for (const media of o.media || []) {
 			if (media.type === 'bzimage' || media.type === 'initrd') continue;
+			const limits = { maxBytes: ASSET_LIMITS.media };
 			if (media.type === 'hda' || media.type === 'hdb') {
 				const file = joinPath(PACK_DIR, `${media.type}.img`);
-				await this._fetch(media.url, file, files);
+				await this._fetch(media.url, file, files, limits);
 				args.push('-drive', `if=virtio,format=raw,file=${file}`);
 			} else if (media.type === 'cdrom') {
 				const file = joinPath(PACK_DIR, 'cdrom.iso');
-				await this._fetch(media.url, file, files);
+				await this._fetch(media.url, file, files, limits);
 				args.push('-cdrom', file);
 			} else if (media.type === 'fda' || media.type === 'fdb') {
 				const file = joinPath(PACK_DIR, `${media.type}.img`);
-				await this._fetch(media.url, file, files);
+				await this._fetch(media.url, file, files, limits);
 				args.push(`-${media.type}`, file);
 			}
 		}
@@ -196,7 +252,11 @@ export default class QemuMachine {
 			pty: this._makePty(),
 			locateFile: (name) => {
 				if (name.endsWith('.wasm')) return wasmUrl;
-				if (name.endsWith('.worker.js')) return jsUrl.replace(/[^/]+$/, '') + name;
+				// The Emscripten pthread worker is a separately distributed
+				// static asset. Its URL is owned by the SDK, never by system JSON.
+				if (name.endsWith('.worker.js')) {
+					return this.options.qemuWorkerUrl || jsUrl.replace(/[^/]+$/, '') + name;
+				}
 				const base = jsUrl.replace(/[^/]+$/, '');
 				return base + name;
 			},

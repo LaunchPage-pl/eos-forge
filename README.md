@@ -1,4 +1,64 @@
-# eos-forge
+# Forge (EOS Forge)
+
+**Forge — Launch machine on your page for free.**<br>
+Website: <https://forge.launchpage.pl>
+
+Forge is a browser-based machine virtualization platform. The server is
+static-only: it serves files, and all emulation happens locally in the user's
+browser using WebAssembly. This repository contains the EOS Forge C3/WASM core,
+the JavaScript host API, the QEMU WASM integration, the public Forge SDK, the
+static system JSON files, and English HTML documentation.
+
+## Public URL layout
+
+The static output of `npm run build:dist` deploys to this structure:
+
+```text
+https://forge.launchpage.pl/
+├── forge.js              ES module -> default export + window.Forge
+├── forge.global.js       classic script -> window.Forge
+├── forge.esm.js          compatibility alias of forge.js
+├── machine/
+│   ├── eos.wasm          EOS Forge core (GPL-3.0)
+│   ├── eos.js, eos.cjs   core glue
+│   ├── qemu.wasm         QEMU engine (GPLv2, separate component)
+│   ├── qemu.js, qemu.worker.js
+│   └── pc-bios/, guest/ and other runtime assets
+├── docs/index.html       English documentation
+└── systems/
+    ├── schema.json
+    ├── linux.json
+    ├── freebsd.json      template
+    └── windows.json      template
+```
+
+Quick SDK use (recommended ES module; also sets `window.Forge`):
+
+```html
+<script type="module">
+  import Forge from "https://forge.launchpage.pl/forge.js";
+  const vm = await Forge.create({ system: "/systems/linux.json" });
+  await vm.start();
+</script>
+```
+
+Classic script (no `type="module"`):
+
+```html
+<script src="https://forge.launchpage.pl/forge.global.js"></script>
+<script>
+  Forge.create({ system: "https://forge.launchpage.pl/systems/linux.json" })
+       .then(vm => vm.start());
+</script>
+```
+
+See [docs/index.html](docs/index.html), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+and [THIRD-PARTY.md](THIRD-PARTY.md) for full usage, hosting and licensing
+details.
+
+---
+
+# EOS Forge core / developer documentation
 
 ```mermaid
 flowchart TB
@@ -254,18 +314,26 @@ stateDiagram-v2
 ### Filesystem i firmware
 
 - `vm.fs.read(path)` oraz `vm.fs.readText(path)` czytają pliki wstrzyknięte do
-  filesystemu Emscriptena (kernel, rootfs, BIOS) — backend nie używa virtfs/9p.
-- `config.filesystem` jest akceptowany przez walidator (`basefs` + `baseurl`
-  albo `proxy_url`), ale QEMU ładuje media z rozwiązanych adresów URL.
+  filesystemu Emscriptena (kernel, initrd, rootfs, BIOS) — backend nie używa
+  virtfs/9p. Publiczny SDK udostępnia to jako `vm.fs.readStagedAsset()`.
+- `vm.fs.readdir()` i `vm.fs.getFile()` w publicznym SDK są dostępne, ale
+  zawsze odrzucają `ForgeUnsupportedError`: QEMU WASM nie ma ogólnego mostu do
+  filesystemu gościa. Wyniki nie są symulowane.
+- `config.filesystem` jest akceptowany przez walidator C3 (`basefs` + `baseurl`
+  albo `proxy_url`), ale backend QEMU nie implementuje 9p i ładuje media z
+  rozwiązanych adresów URL.
 - `config.firmware` przyjmuje `auto`/`bios`/`uefi`. Przykład używa SeaBIOS;
-  UEFI wymaga plików OVMF, które nie są częścią pobranych assetów.
+  UEFI nie jest zaimplementowany w adapterze QEMU, a publiczny schemat
+  `forge-system/v1` odrzuca wartość inną niż `bios`.
 
 ### Szybki start
 
 ```bash
 npm run qemu-assets  # QEMU WASM + guest (wymaga Docker + sieć)
 npm run build        # C3 → WASM
-npm test             # testy C3 + integracja ABI z atrapą QEMU
+npm test             # C3 + host + build dist + testy SDK
+npm run build:dist   # statyczna dystrybucja Forge w dist/
+npm run serve:dist   # lokalny serwer dist/ (COOP/COEP, MIME WASM)
 npm run debug        # serwer HTTP z nagłówkami COOP/COEP (WSL/Git Bash)
 npm run debug:win    # to samo z PowerShella na Windowsie
 ```
@@ -278,9 +346,12 @@ Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` uruchamia x86_64
 
 | Dokument | Zawartość |
 | --- | --- |
+| [docs/index.html](docs/index.html) | Publiczna dokumentacja SDK (EN): `Forge.create`, zdarzenia, systemy, ograniczenia. |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Build `dist/`, HTTPS, CORS, COOP/COEP, MIME `.wasm`. |
+| [THIRD-PARTY.md](THIRD-PARTY.md) | Kanoniczna notatka licencyjna: QEMU GPLv2, konflikt z GPLv3, źródła. |
 | [docs/README.md](docs/README.md) | Indeks dokumentacji. |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architektura, diagramy warstw, sekwencji i stanów. |
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build, testy, debug i rozwiązywanie problemów. |
 | [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | Zakres wersji v0.1 i struktura repo. |
-| [docs/ABI.md](docs/ABI.md) | Kontrakt WASM, zdarzenia i schemat konfiguracji. |
-| [docs/LICENSES.md](docs/LICENSES.md) | Licencje zależności i narzędzi build-time. |
+| [docs/ABI.md](docs/ABI.md) | Kontrakt WASM, zdarzenia i schematy konfiguracji. |
+| [docs/LICENSES.md](docs/LICENSES.md) | Skrót licencji (kanoniczny: `THIRD-PARTY.md`). |

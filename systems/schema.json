@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge.launchpage.pl/systems/schema.json",
+  "title": "Forge system configuration",
+  "description": "Common schema for every /systems/*.json file. Runtime and engine paths are owned by the SDK origin (/machine/) and are deliberately not configurable here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name", "engine", "memory"],
+  "properties": {
+    "schema": { "const": "forge-system/v1" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 63 },
+    "description": { "type": "string", "maxLength": 2048 },
+    "notes": { "type": "string", "maxLength": 4096 },
+    "engine": { "const": "qemu-wasm" },
+    "memory": { "type": "integer", "minimum": 16777216, "maximum": 1073741824 },
+    "template": { "type": "boolean" },
+    "bootOrder": { "enum": ["auto", "floppy", "cdrom", "hdd"] },
+    "firmware": { "const": "bios" },
+    "kernel": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
+    "initrd": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
+    "cmdline": { "type": "string", "maxLength": 4096 },
+    "media": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "url"],
+        "properties": {
+          "type": { "enum": ["fda", "fdb", "cdrom", "hda", "hdb", "multiboot"] },
+          "url": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
+          "async": { "type": "boolean" }
+        }
+      }
+    },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "minimum": 1, "maximum": 8192 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 8192 },
+        "depth": { "enum": [8, 16, 24, 32] }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "template": { "const": false } }, "required": ["template"] },
+      "then": {
+        "anyOf": [
+          { "required": ["kernel"] },
+          { "properties": { "media": { "minItems": 1 } }, "required": ["media"] }
+        ]
+      }
+    }
+  ]
+}

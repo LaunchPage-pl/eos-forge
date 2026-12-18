@@ -2,7 +2,10 @@
 
 EOS Forge jest podzielony na warstwy tak, aby rdzeń pozostał mały,
 deterministyczny i testowalny natywnie, a wszystkie zależności od środowiska
-(przeglądarka, system plików, emulator) znalazły się w hoście JS.
+(przeglądarka, system plików, emulator) znalazły się w hoście JS. Nad hostem
+znajduje się publiczny SDK Forge — statyczny plik JS publikowany pod
+`/forge.js`, `/forge.global.js` i `/forge.esm.js`, który izoluje aplikację od
+wewnętrznego ABI i narzuca schemat `forge-system/v1`.
 
 QEMU WASM jest **jedynym** backendem. Nie ma selekcji backendu, nie ma
 wbudowanego emulatora i nie ma canvasa — przykład `examples/basic` jest
@@ -15,6 +18,11 @@ flowchart LR
     subgraph USER["Użytkownik"]
         APP["Aplikacja / CLI"]
         BROWSER["Przeglądarka"]
+    end
+
+    subgraph SDK["Publiczny SDK Forge"]
+        FORGE["forge.js / forge.global.js<br/>Forge.create + vm.*"]
+        SCHEMA["forge-system/v1<br/>walidacja + limitery"]
     end
 
     subgraph HOST["Host API — JavaScript"]
@@ -39,8 +47,10 @@ flowchart LR
         BIOS["SeaBIOS / VGABIOS"]
     end
 
-    APP --> ENTRY
-    BROWSER --> ENTRY
+    APP --> FORGE
+    BROWSER --> FORGE
+    FORGE --> SCHEMA
+    SCHEMA -->|"configText + /machine/ paths"| ENTRY
     ENTRY -->|"eos_config_validate / eos_machine_*"| ABI
     ABI --> CONFIG
     ABI --> MACHINE
@@ -134,15 +144,18 @@ flowchart LR
     MOCK["tests/fixtures/mock-qemu-module.mjs"] --> TEST["tests/host.test.mjs"]
     WASM --> TEST
     TEST --> RESULT["4/4: ABI lifecycle bez bootu QEMU"]
+    SDK["js/forge-runtime.js"] --> BUILD["scripts/build-sdk.mjs → dist/"]
+    BUILD --> SDKTEST["tests/forge.test.mjs"]
+    SDKTEST --> SDKRESULT["10/10: SDK + statyczna dystrybucja"]
     ASM["tests/fixtures/boot.asm"] --> NASM["nasm -f bin"]
     NASM --> FLP["tests/fixtures/boot.flp (legacy)"]
 
     classDef source fill:#e8f5e9,stroke:#2e7d32
     classDef artifact fill:#e3f2fd,stroke:#1565c0
     classDef result fill:#fff3e0,stroke:#ef6c00
-    class SRC,MOCK,ASM source
+    class SRC,MOCK,ASM,SDK,BUILD,SDKTEST source
     class WASM,FLP artifact
-    class RESULT result
+    class RESULT,SDKRESULT result
 ```
 
 Testy hosta używają atrapy emulatora — pełny cykl ABI można przetestować w Node
@@ -161,7 +174,10 @@ weryfikowany ręcznie w przeglądarce przez `npm run debug:win` / `npm run debug
 - **Kolejka zdarzeń** rozprzęga szybkie zdarzenia emulatora od callbacków JS,
   więc zdarzenia z `load()` nie giną przed zarejestrowaniem listenerów.
 
-Odczyt filesystemu gościa idzie przez `vm.fs.read()` / `vm.fs.readText()`;
-szczegóły w [ABI.md](ABI.md).
+`vm.fs.read()` / `vm.fs.readText()` (w SDK: `vm.fs.readStagedAsset()`) czytają
+**tylko pliki wstrzyknięte do runtime Emscriptena**, nie filesystem gościa.
+Publiczne `vm.fs.readdir()` / `vm.fs.getFile()` zawsze odrzucają błąd
+`ForgeUnsupportedError` — backend QEMU nie implementuje 9p. Szczegóły w
+[ABI.md](ABI.md#filesystem-bridge-9p--validator-only).
 
-Zobacz też: [IMPLEMENTATION.md](IMPLEMENTATION.md), [GETTING_STARTED.md](GETTING_STARTED.md), [ABI.md](ABI.md).
+Zobacz też: [IMPLEMENTATION.md](IMPLEMENTATION.md), [GETTING_STARTED.md](GETTING_STARTED.md), [ABI.md](ABI.md), [publiczną dokumentację SDK](index.html).

@@ -161,9 +161,16 @@ function createCore(mod) {
 
 export const eos = {
 	async load(options = {}) {
-		if (!options.config) throw new Error('eos.load: options.config is required');
+		if (options.configText === undefined && !options.config) {
+			throw new Error('eos.load: options.config or options.configText is required');
+		}
 
-		const configText = await loadText(options.config);
+		// Inline config text is used by the Forge SDK: system JSON is validated
+		// there and runtime paths must come from the SDK origin, not from a
+		// config document supplied by third parties.
+		const configText = options.configText !== undefined
+			? String(options.configText)
+			: await loadText(options.config);
 		let config;
 		try {
 			config = JSON.parse(configText);
@@ -191,6 +198,9 @@ export const eos = {
 			readyResolve = resolve;
 			readyReject = reject;
 		});
+		// start()/resume() await this promise; avoid an unhandled rejection when
+		// no caller is attached yet (for example on a download error).
+		void readyPromise.catch(() => {});
 		const state = {
 			config,
 			configSpec: options.config,
@@ -217,6 +227,9 @@ export const eos = {
 		state.qemuJsPath = options.qemu?.js
 			? await resolveAsset(options.config, options.qemu.js)
 			: new URL('./vendor/qemu_wasm/qemu-system-x86_64.js', import.meta.url).href;
+		state.qemuWorkerPath = options.qemu?.worker
+			? await resolveAsset(options.config, options.qemu.worker)
+			: state.qemuJsPath.replace(/[^/]+$/, 'qemu-system-x86_64.worker.js');
 
 		// Events produced during eos.load() are kept until a callback is registered.
 		// The core ring is bounded, and so is this replay buffer.

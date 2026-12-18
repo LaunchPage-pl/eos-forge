@@ -112,17 +112,21 @@ test('QEMU-only config and full machine lifecycle via mock backend', async () =>
 	});
 });
 
-test('configs missing QEMU WASM artifact paths are rejected', async () => {
+test('configs missing QEMU WASM artifact paths are accepted (host supplies defaults)', async () => {
 	const missingWasm = baseConfig();
 	delete missingWasm.qemu_wasm;
 	await withConfig(missingWasm, async (configPath) => {
-		await assert.rejects(loadMock(configPath), /missing 'qemu_wasm'/);
+		const vm = await loadMock(configPath);
+		assert.equal(vm.state(), STATE.READY);
+		await vm.destroy();
 	});
 
 	const missingJs = baseConfig();
 	delete missingJs.qemu_js;
 	await withConfig(missingJs, async (configPath) => {
-		await assert.rejects(loadMock(configPath), /missing 'qemu_js'/);
+		const vm = await loadMock(configPath);
+		assert.equal(vm.state(), STATE.READY);
+		await vm.destroy();
 	});
 });
 
