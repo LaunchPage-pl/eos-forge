@@ -29,7 +29,7 @@ enum MachineState
 enum BackendKind
 {
 	INVALID,
-	X86_64,
+	QEMU_WASM,
 	NULL,
 }
 

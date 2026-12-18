@@ -16,10 +16,11 @@ EOS Forge is split into two layers, as required by `README.md`:
    filesystem and DOM APIs, and installs the real **v86_64** backend. It does
    not implement CPU emulation.
 
-The x86_64 backend delegates to the upstream project
-[`portlandhodl/v86_64`](https://github.com/portlandhodl/v86_64), vendored in
-`vendor/v86_64/`. No emulator was written from scratch and no QEMU code or
-binary is used by this repository.
+The QEMU WASM backend delegates to the upstream project
+[`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm) compiled to WebAssembly.
+QEMU artifacts are **not committed** to this repository; they are produced by
+`scripts/fetch-qemu-assets.sh` or built locally with Emscripten. See
+`THIRD_PARTY_LICENSES.md` for GPLv2 distribution obligations.
 
 ## What works
 
@@ -51,12 +52,14 @@ binary is used by this repository.
 
 ## Build and test
 
-Requirements: C3C 0.8.6, Emscripten (`emcc`), Node.js 18+ and Bash.
-Emscripten is sourced from `/home/iskra/emsdk/emsdk_env.sh` when present.
+Requirements: C3C 0.8.6, Emscripten (`emcc`), Node.js 18+, Bash, Docker (for
+building QEMU WASM artifacts). Emscripten is sourced from
+`/home/iskra/emsdk/emsdk_env.sh` when present.
 
 ```bash
 npm install        # not required: there are no npm runtime dependencies
-npm run assets     # only needed to re-fetch/rebuild vendored v86_64 artifacts
+npm run assets     # fetches/rebuilds vendored v86_64 artifacts
+npm run qemu-assets  # builds QEMU WASM artifacts (requires Docker + network)
 npm run build      # builds build/eos-forge.wasm and build/eos-forge.cjs
 npm test           # C3 unit tests + Node integration tests
 ```
@@ -67,6 +70,7 @@ Useful individual commands:
 c3c build eos-forge-native
 c3c test eos-forge-native
 bash scripts/build.sh
+bash scripts/fetch-qemu-assets.sh   # build QEMU WASM into vendor/qemu_wasm/
 node --test tests/host.test.mjs
 ```
 

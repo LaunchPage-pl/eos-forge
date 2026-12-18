@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full verification: native C3 unit tests plus Node integration tests against
-# the real WASM core and the real v86_64 backend.
+# the real WASM core and the QEMU WASM backend.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

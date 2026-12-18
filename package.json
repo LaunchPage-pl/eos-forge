@@ -3,15 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "C3/WebAssembly core and JavaScript host API for v86_64-backed virtual machines",
+  "description": "C3/WebAssembly core and JavaScript host API for QEMU WASM-backed virtual machines",
   "main": "./eos.js",
   "scripts": {
-    "assets": "bash scripts/fetch-v86-assets.sh",
+    "qemu-assets": "bash scripts/fetch-qemu-assets.sh",
     "build": "bash scripts/build.sh",
     "fixture": "bash scripts/fixtures.sh",
     "debug": "bash debug-start.sh",
     "test": "bash scripts/test.sh",
     "test:core": "c3c test eos-forge-native",
-    "test:host": "bash scripts/build.sh && npm run fixture && node --test tests/host.test.mjs"
+    "test:host": "bash scripts/build.sh && node --test tests/host.test.mjs"
   }
 }

@@ -1,8 +1,9 @@
-// Adapter between the C3 backend vtable and the real v86_64 emulator.
-// The emulator itself is the upstream project vendored in vendor/v86_64.
-// This file contains no emulator logic.
+// Adapter between the C3 backend vtable and QEMU compiled to WebAssembly.
+// QEMU itself is built from https://github.com/ktock/qemu-wasm
+// (commit pinned in scripts/fetch-qemu-assets.sh).
+// This file contains no emulator logic — it only adapts the host ABI to QEMU.
 
-const BACKEND_NAME = 'v86_64';
+const BACKEND_NAME = 'qemu_wasm';
 const VTABLE_BYTES = 76; // 4 bytes id + 32 bytes name + 10 function pointers
 const SIGNATURES = {
 	init: 'ii',
@@ -22,9 +23,9 @@ const BOOT_ORDERS = [0, 0x231, 0x213, 0x123]; // auto, floppy, cdrom, hdd
 async function makeEmulatorOptions(state) {
 	const config = state.config;
 	const options = {
-		wasm_path: state.v86Wasm,
-		bios: { url: await state.resolve(config.bios) },
-		vga_bios: { url: await state.resolve(config.vga_bios) },
+		// QEMU WASM artifact paths resolved from config.qemu_wasm_dir
+		qemu_wasm: await state.resolve(config.qemu_wasm),
+		qemu_js: await state.resolve(config.qemu_js),
 		memory_size: config.memory,
 		vga_memory_size: config.vga_memory || 8 * 1024 * 1024,
 		boot_order: BOOT_ORDERS[config.boot_order || 0],
@@ -33,24 +34,39 @@ async function makeEmulatorOptions(state) {
 		autostart: false,
 	};
 	if (state.screen) options.screen = { container: state.screen };
+
+	// Attach media as QEMU drives
 	for (const media of config.media || []) {
 		const image = { url: await state.resolve(media.url) };
 		if (media.async) image.async = true;
 		options[media.type] = image;
 	}
 
-	// v86_64 exposes its 9p filesystem as `options.filesystem`. The core
-	// validator accepts either basefs+baseurl or a proxy_url (host-injected).
-	if (config.filesystem) {
-		const fs = {};
-		if (config.filesystem.basefs) fs.basefs = await state.resolve(config.filesystem.basefs);
-		if (config.filesystem.baseurl) fs.baseurl = await state.resolve(config.filesystem.baseurl);
-		if (config.filesystem.proxy_url) fs.proxy_url = config.filesystem.proxy_url;
-		options.filesystem = fs;
+	// Kernel/initrd boot (QEMU -kernel/-initrd)
+	if (config.kernel) {
+		options.kernel = { url: await state.resolve(config.kernel) };
 	}
-	if (config.bzimage_initrd_from_filesystem) {
-		options.bzimage_initrd_from_filesystem = true;
+	if (config.initrd) {
+		options.initrd = { url: await state.resolve(config.initrd) };
 	}
+	if (config.cmdline) {
+		options.cmdline = config.cmdline;
+	}
+
+	// Firmware: QEMU can use SeaBIOS or OVMF
+	if (config.bios) {
+		options.bios = { url: await state.resolve(config.bios) };
+	}
+	if (config.vga_bios) {
+		options.vga_bios = { url: await state.resolve(config.vga_bios) };
+	}
+	if (config.ovmf_code) {
+		options.ovmf_code = { url: await state.resolve(config.ovmf_code) };
+	}
+	if (config.ovmf_vars) {
+		options.ovmf_vars = { url: await state.resolve(config.ovmf_vars) };
+	}
+
 	return options;
 }
 
@@ -61,7 +77,16 @@ function makeCallbacks(state) {
 			if (!state.emu) {
 				state.optionsPromise = makeEmulatorOptions(state)
 					.then((options) => {
-						state.emu = new state.V86(options);
+						state.optionsPromise = null;
+						return import(state.qemuModuleUrl);
+					})
+					.then((qemuModuleWrapper) => {
+						const QemuMachine = qemuModuleWrapper.default || qemuModuleWrapper;
+						state.emu = new QemuMachine({
+							qemuWasmUrl: state.qemuWasmPath,
+							qemuJsUrl: state.qemuJsPath,
+							...options,
+						});
 						state.attachListeners(state.emu);
 					})
 					.catch((error) => {
@@ -72,7 +97,6 @@ function makeCallbacks(state) {
 			return 0;
 		},
 		start() {
-			// V86 creates its CPU only after the WASM/BIOS images are loaded.
 			state.startPromise = state.readyPromise.then(() => state.emu.run());
 			return 0;
 		},
@@ -94,7 +118,7 @@ function makeCallbacks(state) {
 			return 0;
 		},
 		tick() {
-			// v86_64 drives its own event loop; there is nothing to step here.
+			// QEMU drives its own event loop
 			return 0;
 		},
 		set_display(handle, width, height, depth) {
@@ -102,17 +126,19 @@ function makeCallbacks(state) {
 			return 0;
 		},
 		key(handle, code, down) {
-			if (down && code > 0 && state.emu) state.emu.keyboard_send_scancodes([code]);
+			if (down && code > 0 && state.emu) {
+				state.emu.keyboard_send_scancodes([code]);
+			}
 			return 0;
 		},
 		mouse() {
-			// v86_64 wires mouse events directly to the mounted DOM container.
+			// QEMU wires mouse events directly to the mounted DOM container
 			return 0;
 		},
 	};
 }
 
-export function installV86Backend(mod, state) {
+export function installQemuBackend(mod, state, qemuModuleUrl) {
 	const callbacks = makeCallbacks(state);
 	const pointers = {};
 	for (const field of FIELD_ORDER) {
@@ -128,6 +154,6 @@ export function installV86Backend(mod, state) {
 	const name = mod._malloc(16);
 	mod.stringToUTF8(BACKEND_NAME, name, 16);
 	const id = mod._eos_backend_register(name, BACKEND_NAME.length, vtable);
-	if (id < 1) throw new Error('failed to register v86_64 backend');
+	if (id < 1) throw new Error('failed to register qemu_wasm backend');
 	return { id, vtable, pointers };
 }

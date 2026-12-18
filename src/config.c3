@@ -50,7 +50,9 @@ fn bool known_key(String key)
 	return key == "version" || key == "name" || key == "backend" || key == "memory"
 		|| key == "vga_memory" || key == "bios" || key == "vga_bios" || key == "media"
 		|| key == "devices" || key == "display" || key == "boot_order" || key == "firmware"
-		|| key == "filesystem" || key == "bzimage_initrd_from_filesystem" || key == "comment";
+		|| key == "filesystem" || key == "bzimage_initrd_from_filesystem" || key == "comment"
+		|| key == "qemu_wasm" || key == "qemu_js" || key == "kernel" || key == "initrd"
+		|| key == "cmdline" || key == "ovmf_code" || key == "ovmf_vars";
 }
 
 fn bool validate_media(Object* root, Config* config, char* err, int err_len)
@@ -113,8 +115,9 @@ fn bool validate_firmware(Object* root, Config* config, char* err, int err_len)
 	}
 	if (firmware == "uefi")
 	{
-		set_error(err, err_len, "config: firmware 'uefi' is not supported by the v86_64 backend");
-		return false;
+		// QEMU WASM backend supports both SeaBIOS and OVMF UEFI firmware.
+		config.firmware = (int)FirmwareKind.UEFI;
+		return true;
 	}
 	set_error(err, err_len, "config: firmware must be auto, bios or uefi");
 	return false;
@@ -269,18 +272,19 @@ fn bool parse_config(char* json, int len, char* err, int err_len, Config* out)
 		return false;
 	}
 
-	if (out.backend == BackendKind.X86_64)
+	// QEMU WASM backend requires qemu_wasm and qemu_js WASM artifact paths.
+	if (out.backend == BackendKind.QEMU_WASM)
 	{
-		String? bios = root.get_string("bios");
-		if (catch bios)
+		String? qemu_wasm = root.get_string("qemu_wasm");
+		if (catch qemu_wasm)
 		{
-			set_error(err, err_len, "config: x86_64 backend requires 'bios'");
+			set_error(err, err_len, "config: qemu_wasm backend requires 'qemu_wasm'");
 			return false;
 		}
-		String? vga_bios = root.get_string("vga_bios");
-		if (catch vga_bios)
+		String? qemu_js = root.get_string("qemu_js");
+		if (catch qemu_js)
 		{
-			set_error(err, err_len, "config: x86_64 backend requires 'vga_bios'");
+			set_error(err, err_len, "config: qemu_wasm backend requires 'qemu_js'");
 			return false;
 		}
 	}
@@ -367,15 +371,15 @@ fn void config_rejects_bad_input() @test
 	assert((String)err[0:40] == "config: unsupported version (expected 1)");
 	String bad_memory = "{\"version\":1,\"name\":\"t\",\"backend\":\"null\",\"memory\":1000}";
 	assert(!parse_config(bad_memory.ptr, (int)bad_memory.len, err[0:256].ptr, 256, &config));
-	String missing_bios = "{\"version\":1,\"name\":\"t\",\"backend\":\"x86_64\",\"memory\":33554432}";
-	assert(!parse_config(missing_bios.ptr, (int)missing_bios.len, err[0:256].ptr, 256, &config));
+	String missing_qemu = "{\"version\":1,\"name\":\"t\",\"backend\":\"qemu_wasm\",\"memory\":33554432}";
+	assert(!parse_config(missing_qemu.ptr, (int)missing_qemu.len, err[0:256].ptr, 256, &config));
 }
 
-fn void config_rejects_uefi_firmware() @test
+fn void config_rejects_invalid_firmware() @test
 {
 	Config config;
 	char[256] err;
-	String json = "{\"version\":1,\"name\":\"t\",\"backend\":\"null\",\"memory\":33554432,\"firmware\":\"uefi\"}";
+	String json = "{\"version\":1,\"name\":\"t\",\"backend\":\"null\",\"memory\":33554432,\"firmware\":\"xen\"}";
 	assert(!parse_config(json.ptr, (int)json.len, err[0:256].ptr, 256, &config));
 	assert(err[0] != 0);
 }
@@ -384,12 +388,12 @@ fn void config_validates_filesystem_bridge() @test
 {
 	Config config;
 	char[256] err;
-	String json = "{\"version\":1,\"name\":\"t\",\"backend\":\"x86_64\",\"memory\":33554432,\"bios\":\"bios.bin\",\"vga_bios\":\"vga.bin\",\"filesystem\":{\"basefs\":\"basefs.json\",\"baseurl\":\"files\"},\"bzimage_initrd_from_filesystem\":true}";
+	String json = "{\"version\":1,\"name\":\"t\",\"backend\":\"qemu_wasm\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\",\"filesystem\":{\"basefs\":\"basefs.json\",\"baseurl\":\"files\"},\"bzimage_initrd_from_filesystem\":true}";
 	assert(parse_config(json.ptr, (int)json.len, err[0:256].ptr, 256, &config));
 	assert(config.filesystem_kind == 1);
 	assert(config.bzimage_initrd_from_filesystem);
 
-	String proxy = "{\"version\":1,\"name\":\"t\",\"backend\":\"x86_64\",\"memory\":33554432,\"bios\":\"bios.bin\",\"vga_bios\":\"vga.bin\",\"filesystem\":{\"proxy_url\":\"ws://localhost:9000\"}}";
+	String proxy = "{\"version\":1,\"name\":\"t\",\"backend\":\"qemu_wasm\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\",\"filesystem\":{\"proxy_url\":\"ws://localhost:9000\"}}";
 	assert(parse_config(proxy.ptr, (int)proxy.len, err[0:256].ptr, 256, &config));
 	assert(config.filesystem_kind == 2);
 	assert(!config.bzimage_initrd_from_filesystem);

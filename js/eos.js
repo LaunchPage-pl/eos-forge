@@ -107,20 +107,6 @@ async function loadCoreFactory(glueSpec) {
 	return factory;
 }
 
-async function loadV86(libSpec) {
-	let spec = libSpec;
-	if (IS_NODE) {
-		const { createRequire } = await import('node:module');
-		const { pathToFileURL } = await import('node:url');
-		// v86_64's Node file loader uses require("fs") inside its ESM bundle.
-		if (typeof globalThis.require === 'undefined') globalThis.require = createRequire(import.meta.url);
-		if (!isUrl(spec)) spec = pathToFileURL(await normalizeSpec(spec)).href;
-	}
-	const module = await import(spec);
-	if (typeof module.V86 !== 'function') throw new Error('eos.load: v86_64 library does not export V86');
-	return module.V86;
-}
-
 function createCore(mod) {
 	const json = mod._malloc(16384);
 	const error = mod._malloc(256);
@@ -210,8 +196,9 @@ export const eos = {
 			configSpec: options.config,
 			resolve: (asset) => resolveAsset(options.config, asset),
 			screen: null,
-			V86: null,
-			v86Wasm: null,
+			qemuModuleUrl: null,
+			qemuWasmPath: null,
+			qemuJsPath: null,
 			emu: null,
 			startPromise: null,
 			readyResolve,
@@ -222,6 +209,14 @@ export const eos = {
 			started: false,
 			attachListeners: null,
 		};
+
+		// QEMU WASM artifact paths.
+		state.qemuWasmPath = options.qemu?.wasm
+			? await resolveAsset(options.config, options.qemu.wasm)
+			: new URL('./vendor/qemu_wasm/qemu-system-x86_64.wasm', import.meta.url).href;
+		state.qemuJsPath = options.qemu?.js
+			? await resolveAsset(options.config, options.qemu.js)
+			: new URL('./vendor/qemu_wasm/qemu-system-x86_64.js', import.meta.url).href;
 
 		// Events produced during eos.load() are kept until a callback is registered.
 		// The core ring is bounded, and so is this replay buffer.
@@ -314,16 +309,11 @@ export const eos = {
 			},
 			async run() {
 				if (state.started) return vm;
-				if (config.backend === 'x86_64') {
-					state.V86 = await loadV86(options.v86?.lib || new URL('../vendor/v86_64/libv86.mjs', import.meta.url).href);
-					state.v86Wasm = await toHostPath(options.v86?.wasm || new URL('../vendor/v86_64/v86.wasm', import.meta.url).href);
-					const { installV86Backend } = await import('./v86-backend.js');
-					const backend = installV86Backend(mod, state);
-					if (mod._eos_machine_set_backend(handle, backend.id) !== 0) {
-						throw new Error('eos.run: cannot attach v86_64 backend');
-					}
-				} else if (mod._eos_machine_set_backend(handle, 1) !== 0) {
-					throw new Error('eos.run: cannot attach null backend');
+				state.qemuModuleUrl = options.qemu?.module || new URL('./qemu-wasm-module.js', import.meta.url).href;
+				const { installQemuBackend } = await import('./qemu-backend.js');
+				const backend = installQemuBackend(mod, state, state.qemuModuleUrl);
+				if (mod._eos_machine_set_backend(handle, backend.id) !== 0) {
+					throw new Error('eos.run: cannot attach qemu_wasm backend');
 				}
 				if (mod._eos_machine_start(handle) !== 0) {
 					throw new Error('eos.run: machine failed to start');

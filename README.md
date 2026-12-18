@@ -79,23 +79,22 @@ await vm.run();
 ### Wizja (niezaimplementowana w v0.1)
 
 Poniższy diagram pokazuje docelowy scenariusz z systemem Windows. **Nie opisuje
-bieżącego stanu repo** — v0.1 uruchamia SeaBIOS i własne payloady testowe, a
-`firmware: "uefi"` jest odrzucane.
+bieżącego stanu repo** — v0.1 uruchamia QEMU WASM i własne payloady testowe.
 
 ```mermaid
 
 flowchart TB
-    USER["User / Developer"]
+    USER["Użytkownik / Deweloper"]
     JS["eos.js - JavaScript SDK"]
-    CFG["windows-inf03.json"]
+    CFG["system.json"]
     ENGINE["eos-forge.wasm"]
 
-    subgraph EMU["EOS Forge - x86_64 Emulator"]
-        CPU["x86_64 CPU Emulator"]
+    subgraph EMU["EOS Forge - x86_64 Emulator (QEMU WASM)"]
+        CPU["x86_64 CPU Emulator (TCG)"]
         MMU["MMU / Memory Manager"]
         IRQ["Interrupt Controller"]
         CLOCK["Timers / RTC"]
-        BIOS["BIOS / UEFI Firmware"]
+        BIOS["BIOS / UEFI Firmware (OVMF / SeaBIOS)"]
 
         subgraph DEVICES["Virtual Hardware"]
             GPU["VGA / Display Adapter"]
@@ -108,11 +107,11 @@ flowchart TB
     end
 
     subgraph GUEST["Guest Operating System"]
-        BOOT["Windows Boot Manager"]
-        KERNEL["Windows NT Kernel"]
-        DRIVERS["Windows Drivers"]
-        PROCESSES["Windows Processes"]
-        DESKTOP["Windows Login / Desktop"]
+        BOOT["Boot Manager / Kernel"]
+        KERNEL["OS Kernel"]
+        DRIVERS["OS Drivers"]
+        PROCESSES["OS Processes"]
+        DESKTOP["GUI / Shell"]
     end
 
     USER --> JS
@@ -130,16 +129,14 @@ flowchart TB
     GPU <--> DESKTOP
 ```
 
-Zależność: https://github.com/portlandhodl/v86_64
-
 ## Architektura implementacji (v0.1)
 
 Pierwsza działająca wersja jest gotowa. Rdzeń C3 kompiluje się do WASM
 (`build/eos-forge.wasm`, domyślna ścieżka API), a publicznym punktem wejścia JS
 jest `./eos.js` (cienki re-eksport implementacji z `./js/eos.js`, ustawiony też
-jako `main` w `package.json`). Prawdziwą wirtualizację x86_64 zapewnia vendored
-projekt [`v86_64`](https://github.com/portlandhodl/v86_64) — bez QEMU i bez
-własnego emulatora.
+jako `main` w `package.json`). Prawdziwą wirtualizację x86_64 zapewnia QEMU
+skompilowany do WebAssembly
+(`https://github.com/ktock/qemu-wasm`) — bez v86_64 i bez własnego emulatora.
 
 ```mermaid
 flowchart LR
@@ -150,7 +147,7 @@ flowchart LR
 
     subgraph HOST["Host API — JavaScript"]
         API["eos.js<br/>load / event / mount / run"]
-        VADAPTER["v86-backend.js<br/>adapter vtable"]
+        QADAPTER["qemu-backend.js<br/>adapter vtable QEMU"]
         DOM["Canvas + input"]
     end
 
@@ -162,15 +159,15 @@ flowchart LR
         EVENTS["events.c3<br/>kolejka zdarzeń"]
     end
 
-    subgraph EMU["v86_64 — zależność"]
-        LIB["libv86.mjs"]
-        WASMEMU["v86.wasm"]
-        BIOS["SeaBIOS / VGABIOS"]
+    subgraph EMU["QEMU WASM — zależność vendored"]
+        QWASM["qemu-system-x86_64.wasm"]
+        QJS["qemu-system-x86_64.js"]
+        BIOS["SeaBIOS / OVMF / VGABIOS"]
     end
 
     subgraph GUEST["Gość"]
-        FLOP["boot.asm → boot.flp"]
-        ISO["ISO Linux / Windows"]
+        KERNEL["Kernel / OS"]
+        DISK["Obraz dysku (raw, ISO)"]
     end
 
     APP --> API
@@ -180,16 +177,16 @@ flowchart LR
     ABI --> MACHINE
     MACHINE --> BACKEND
     MACHINE --> EVENTS
-    API --> VADAPTER
-    VADAPTER -->|"rejestracja vtable"| ABI
-    VADAPTER --> LIB
-    LIB --> WASMEMU
-    BIOS --> LIB
-    FLOP --> LIB
-    ISO --> LIB
+    API --> QADAPTER
+    QADAPTER -->|"eos_backend_register + vtable"| ABI
+    QADAPTER --> QWASM
+    QWASM --> QJS
+    BIOS --> QWASM
+    KERNEL --> QWASM
+    DISK --> QWASM
     DOM --> API
     EVENTS -. "eos_event_pop()" .-> API
-    API -. "callbacki" .-> APP
+    API -. "callbacki zdarzeń" .-> APP
 
     classDef core fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef host fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
@@ -198,9 +195,9 @@ flowchart LR
     classDef user fill:#eceff1,stroke:#455a64,color:#263238
 
     class ABI,CONFIG,MACHINE,BACKEND,EVENTS core
-    class API,VADAPTER,DOM host
-    class LIB,WASMEMU,BIOS vendor
-    class FLOP,ISO guest
+    class API,QADAPTER,DOM host
+    class QWASM,QJS,BIOS vendor
+    class KERNEL,DISK guest
     class APP,BROWSER user
 ```
 
@@ -212,7 +209,7 @@ sequenceDiagram
     participant App as Aplikacja
     participant Host as eos.js
     participant Core as C3 / WASM
-    participant V86 as v86_64
+    participant QEMU as QEMU WASM
     participant Guest as Gość
 
     App->>Host: eos.load(config, engine)
@@ -222,11 +219,11 @@ sequenceDiagram
     App->>Host: vm.mount("display", canvas)
     App->>Host: vm.run()
     Host->>Core: set_backend + start
-    Host->>V86: new V86(options)
-    V86-->>Host: emulator-ready / emulator-loaded
-    V86->>Guest: boot boot.flp lub ISO
-    Guest-->>V86: bajt na COM1
-    V86-->>Host: serial0-output-byte
+    Host->>QEMU: qemu-system-x86_64.wasm + options
+    QEMU-->>Host: emulator ready
+    QEMU->>Guest: boot kernel / obraz dysku / ISO
+    Guest-->>QEMU: bajt na COM1
+    QEMU-->>Host: serial output byte
     Host->>Core: eos_event_emit(SERIAL, ...)
     Core-->>Host: eos_event_pop()
     Host-->>App: callback event("serial")
@@ -253,12 +250,10 @@ stateDiagram-v2
 ### Filesystem i firmware
 
 - `vm.fs.read(path)` oraz `vm.fs.readText(path)` czytają pliki z filesystemu
-  gościa przez 9p w v86_64.
+  gościa przez QEMU virtfs/9p.
 - `config.filesystem` przyjmuje `basefs` + `baseurl` albo `proxy_url`.
-- `config.firmware` przyjmuje `auto`/`bios`. Wartość `uefi` jest **odrzucana**
-  przez walidator — vendored build nie dostarcza `OVMF.fd`, więc nie udajemy
-  wsparcia UEFI ani nie robimy cichego fallbacku do SeaBIOS. Fork
-  `portlandhodl/v86_64` nie deklaruje własnego wsparcia UEFI w README.
+- `config.firmware` przyjmuje `auto`/`bios`/`uefi`. Oba tryby (BIOS via SeaBIOS
+  oraz UEFI via OVMF) są obsługiwane przez backend QEMU WASM.
 
 ### Odwrotny CSM (RCSM64)
 
@@ -282,14 +277,15 @@ stateDiagram-v2
 ### Szybki start
 
 ```bash
-npm run build      # C3 → WASM
-npm run fixture    # NASM → boot.flp + build/rcsm.flp
-npm test           # testy C3 + integracja v86_64
-npm run debug      # serwer HTTP przykładu
+npm run qemu-assets  # QEMU WASM artifacts (wymaga Docker + sieć)
+npm run build        # C3 → WASM
+npm run fixture      # NASM → boot.flp + build/rcsm.flp
+npm test             # testy C3 + integracja QEMU WASM
+npm run debug        # serwer HTTP przykładu
 ```
 
-Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` wypisuje
-`EOS FORGE BOOT OK` na VGA i przez emulowany COM1. Przykład
+Przykład pod `http://127.0.0.1:8080/examples/qemu-wasm/index.html` uruchamia
+x86_64 gościa z backendem QEMU WASM. Przykład
 `http://127.0.0.1:8080/examples/efi/` bootuje łańcuch
 `BIOS → RCSM64 (long mode) → „UEFI OS”` i pokazuje na COM1, że 64-bitowy gość
 używa EFI-style mapy pamięci E820, puli alokatora, ConOut/ConIn i Boot Services
