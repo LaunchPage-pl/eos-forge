@@ -10,7 +10,8 @@ $BindHost = if ($env:HOST) { $env:HOST } else { "127.0.0.1" }
 $SkipBuild = $env:SKIP_BUILD -eq "1"
 
 function Get-WslRepoPath {
-	$wslPath = (& wsl wslpath -a "$Root" 2>$null | Out-String).Trim()
+	# Use -e to bypass the default WSL shell (user may have fish, which breaks arg parsing).
+	$wslPath = (& wsl -e wslpath -a "$Root" 2>$null | Out-String).Trim()
 	if (-not $wslPath) { throw "WSL path conversion failed. Is WSL installed?" }
 	return $wslPath
 }

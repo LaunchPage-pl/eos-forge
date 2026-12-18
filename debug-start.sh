@@ -29,7 +29,7 @@ if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
 		bash scripts/build.sh
 	elif is_windows_shell && command -v wsl >/dev/null 2>&1; then
 		echo "== building WASM core via WSL =="
-		WSL_ROOT="$(wsl wslpath -a "$ROOT" | tr -d '\r')"
+		WSL_ROOT="$(wsl -e wslpath -a "$ROOT" | tr -d '\r')"
 		wsl bash -lc "cd '$WSL_ROOT' && bash scripts/build.sh"
 	else
 		echo "== skipping build (no c3c/emcc; set SKIP_BUILD=1 to silence) =="
@@ -41,7 +41,7 @@ echo "== assembling NASM fixtures =="
 if command -v nasm >/dev/null 2>&1; then
 	bash scripts/fixtures.sh
 elif is_windows_shell && command -v wsl >/dev/null 2>&1; then
-	WSL_ROOT="$(wsl wslpath -a "$ROOT" | tr -d '\r')"
+	WSL_ROOT="$(wsl -e wslpath -a "$ROOT" | tr -d '\r')"
 	wsl bash -lc "cd '$WSL_ROOT' && bash scripts/fixtures.sh"
 else
 	echo "note: nasm not found, skipping fixtures (boot.flp must already exist)"
