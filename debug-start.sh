@@ -26,13 +26,11 @@ echo "== assembling NASM fixtures =="
 bash scripts/fixtures.sh
 
 URL_BASIC="http://${HOST}:${PORT}/examples/basic/index.html"
-URL_QWASM="http://${HOST}:${PORT}/examples/qemu-wasm/index.html"
 echo
 echo "EOS Forge debug server:"
-echo "  basic:      $URL_BASIC"
-echo "  qemu-wasm:  $URL_QWASM (requires npm run qemu-assets)"
-echo "Config:       examples/basic/config.json"
-echo "Engine:       build/eos-forge.wasm"
+echo "  basic: $URL_BASIC"
+echo "Config: examples/basic/config.json"
+echo "Engine:  build/eos-forge.wasm"
 echo "Press Ctrl+C to stop."
 
 if [[ "$OPEN_BROWSER" == "1" ]] && command -v xdg-open >/dev/null 2>&1; then

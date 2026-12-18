@@ -265,8 +265,7 @@ npm test             # testy C3 + integracja QEMU WASM
 npm run debug        # serwer HTTP przykładu
 ```
 
-Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` uruchamia demo z backendem `null`. Przykład
-`http://127.0.0.1:8080/examples/qemu-wasm/index.html` uruchamia x86_64 gościa z backendem QEMU WASM (wymaga `npm run qemu-assets`).
+Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` uruchamia x86_64 gościa z backendem QEMU WASM (wymaga `npm run qemu-assets`).
 
 ### Dokumentacja
 

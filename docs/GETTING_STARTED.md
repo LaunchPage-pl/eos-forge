@@ -47,27 +47,28 @@ await vm.run()
 
 ## Konfiguracja
 
-Minimalna konfiguracja testowa:
+Minimalna konfiguracja:
 
 ```json
 {
   "version": 1,
-  "name": "basic-boot-floppy",
-  "backend": "null",
-  "memory": 67108864,
-  "vga_memory": 4194304,
-  "boot_order": "floppy",
-  "media": [{ "type": "fda", "url": "../../tests/fixtures/boot.flp" }]
+  "name": "basic-qemu",
+  "memory": 134217728,
+  "qemu_wasm": "../../vendor/qemu_wasm/qemu-system-x86_64.wasm",
+  "qemu_js": "../../vendor/qemu_wasm/qemu-system-x86_64.js",
+  "bios": "../../vendor/qemu_wasm/pc-bios/bios-256k.bin",
+  "vga_bios": "../../vendor/qemu_wasm/pc-bios/vgabios-stdvga.bin",
+  "boot_order": "cdrom",
+  "media": [{ "type": "cdrom", "url": "../../images/linux.iso" }]
 }
 ```
 
 Ścieżki w `bios`, `vga_bios` i `media[].url` są rozwiązywane względem pliku
 konfiguracyjnego. Pełny schemat: [ABI.md](ABI.md#config-schema).
 
-Gotowe konfiguracje:
+Gotowa konfiguracja:
 
-- `examples/basic/config.json` — samowystarczalny test NASM,
-- `examples/qemu-wasm/config.json` — x86_64 gość z backendem QEMU WASM (wymaga `npm run qemu-assets`).
+- `examples/basic/config.json` — podstawowy przykład QEMU WASM.
 
 ### Odczyt filesystemu z JS
 
@@ -110,7 +111,7 @@ Test integracyjny sprawdza go przez zdarzenia `serial`.
 | `qemu.wasm download error` | Uruchom `npm run qemu-assets`, aby pobrać artefakty QEMU WASM. |
 | Brak zdarzeń | Zarejestruj `vm.event(...)` przed `vm.run()`; wcześniejsze zdarzenia są buforowane w hoście. |
 | `eos.fs.read: filesystem is not available` | Dodaj `config.filesystem` i wywołuj `vm.fs.read()` po `vm.run()`. |
-| `qemu_wasm backend requires 'qemu_wasm'` | Użyj `backend: "null"` albo dodaj ścieżki `qemu_wasm`/`qemu_js` do configu. |
+| `config: missing 'qemu_wasm'` | Dodaj ścieżki `qemu_wasm` i `qemu_js` do configu (artefakty z `npm run qemu-assets`). |
 
 ## Dokumenty powiązane
 

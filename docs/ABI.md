@@ -87,9 +87,10 @@ and is the only place that knows the layout.
 {
   "version": 1,
   "name": "service-name",
-  "backend": "qemu_wasm",
   "memory": 268435456,
   "vga_memory": 8388608,
+  "qemu_wasm": "path/to/qemu-system-x86_64.wasm",
+  "qemu_js": "path/to/qemu-system-x86_64.js",
   "bios": "path/to/seabios.bin",
   "vga_bios": "path/to/vgabios.bin",
   "boot_order": "cdrom",
@@ -105,10 +106,10 @@ and is the only place that knows the layout.
 }
 ```
 
-Required: `version` (must be `1`), `name` (1..63 characters), `backend`
-(`qemu_wasm` or `null`), `memory` (power of two, 16 MiB..1 GiB). For `qemu_wasm`,
-`bios` and `vga_bios` are required. Optional `vga_memory` must be a power of
-two in 1..64 MiB. `boot_order` accepts `auto`, `floppy`, `cdrom` or `hdd`.
+Required: `version` (must be `1`), `name` (1..63 characters), `memory`
+(power of two, 16 MiB..1 GiB), `qemu_wasm`, `qemu_js`. Optional `vga_memory`
+must be a power of two in 1..64 MiB. `boot_order` accepts `auto`, `floppy`,
+`cdrom` or `hdd`.
 Media types: `fda`, `fdb`, `cdrom`, `hda`, `hdb`, `bzimage`, `initrd`,
 `multiboot` (at most 8 entries). Unknown top-level keys emit a warning but do
 not fail validation. The optional `comment` string is explicitly accepted for

@@ -133,10 +133,8 @@ flowchart LR
   w testach jednostkowych.
 - **Host JS** tłumaczy świat zewnętrzny na stabilny ABI WASM: ładuje pliki,
   tworzy canvas, rejestruje backend i odpytuje kolejkę zdarzeń.
-- **Backend QEMU WASM** (opcjonalny, wymaga `npm run qemu-assets`) dostarcza
+- **Backend QEMU WASM** (wymaga `npm run qemu-assets`) dostarcza
   rzeczywistą wirtualizację x86_64 przez QEMU skompilowany do WebAssembly.
-- **Backend `null`** (noop) nie emuluje maszyny — przydatny do testów i demo
-  bez zewnętrznych artefaktów QEMU.
 - **Kolejka zdarzeń** rozprzęga szybkie zdarzenia emulatora od callbacków JS,
   więc zdarzenia z `load()` nie giną przed zarejestrowaniem listenerów.
 

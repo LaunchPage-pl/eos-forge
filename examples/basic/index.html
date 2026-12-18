@@ -3,20 +3,17 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>EOS Forge — basic boot example</title>
+	<title>EOS Forge — basic QEMU example</title>
 	<style>
 		body { font-family: system-ui, sans-serif; margin: 2rem; background: #111; color: #eee; }
 		canvas { display: block; border: 1px solid #444; background: #000; }
-		pre { background: #000; border: 1px solid #444; padding: 1rem; min-height: 6rem; }
+		pre { background: #000; border: 1px solid #444; padding: 1rem; min-height: 6rem; white-space: pre-wrap; }
 	</style>
 </head>
 <body>
-	<h1>EOS Forge — basic boot example</h1>
-	<p>
-		Boots the generated <code>boot.flp</code> guest. The guest writes
-		<code>EOS FORGE BOOT OK</code> to emulated COM1 and the VGA text buffer.
-	</p>
-	<canvas id="screen" width="720" height="480" tabindex="0"></canvas>
+	<h1>EOS Forge — basic QEMU example</h1>
+	<p>Boots a guest using the QEMU WASM backend. Requires <code>npm run qemu-assets</code> and a boot image at <code>images/linux.iso</code>.</p>
+	<canvas id="screen" width="720" height="400" tabindex="0"></canvas>
 	<pre id="log"></pre>
 
 	<script type="module">

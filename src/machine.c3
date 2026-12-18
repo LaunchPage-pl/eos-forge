@@ -181,24 +181,18 @@ fn int machine_mouse(int handle, int dx, int dy, int buttons)
 
 fn void init_engine()
 {
-	register_noop_backend();
+	// No built-in backends; host registers QEMU via ABI.
 }
 
-fn void lifecycle_with_noop_backend() @test
+fn void lifecycle_create_destroy() @test
 {
-	init_engine();
 	char[256] err;
-	String json = "{\"version\":1,\"name\":\"test\",\"backend\":\"null\",\"memory\":33554432}";
+	String json = "{\"version\":1,\"name\":\"test\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\"}";
 	int handle = machine_create(json.ptr, (int)json.len, err[0:256].ptr, 256);
 	assert(handle > 0);
 	assert(machines[handle - 1].state == MachineState.READY);
-	assert(machine_set_backend(handle, 1) == 0);
-	assert(machine_start(handle) == 0);
-	assert(machines[handle - 1].state == MachineState.RUNNING);
-	assert(machine_tick(handle) == 0);
-	assert(machine_pause(handle) == 0);
-	assert(machine_resume(handle) == 0);
-	assert(machine_stop(handle) == 0);
+	// No backend attached: start should fail cleanly.
+	assert(machine_start(handle) == -1);
 	assert(machine_destroy(handle) == 0);
 	assert(find_machine(handle) == null);
 }

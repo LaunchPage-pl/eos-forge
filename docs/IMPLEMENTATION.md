@@ -43,8 +43,8 @@ QEMU artifacts are **not committed** to this repository; they are produced by
 - A real boot-sector guest is written in NASM (`tests/fixtures/boot.asm`) and
   assembled into `boot.flp` by `tests/fixtures/build-boot-floppy.sh`. It is used
   by both the Node integration test and the browser example.
-- The `null` backend is a noop lifecycle/test backend; it does not virtualize
-  hardware and requires no external artifacts.
+- QEMU WASM is the only backend; it requires artifacts built with
+  `npm run qemu-assets`.
 
 ## Build and test
 
@@ -95,7 +95,7 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
 | `js/qemu-wasm-module.js` | QEMU WASM module loader |
 | `vendor/qemu_wasm/` | QEMU WASM artifacts (not committed; fetched via `npm run qemu-assets`) |
 | `examples/basic/` | runnable browser demo with backend `null` |
-| `examples/qemu-wasm/` | browser demo with QEMU WASM backend (requires `npm run qemu-assets`) |
+| `examples/basic/` | runnable browser demo with backend `null` |
 | `tests/` | Host tests and NASM guest fixture (`boot.asm` → `boot.flp`) |
 | `scripts/` | reproducible build, asset fetch and test scripts |
 | `docs/ABI.md` | stable WASM ABI and config schema |
@@ -103,9 +103,7 @@ Useful environment variables: `PORT`, `HOST`, `SKIP_BUILD=1`, `OPEN_BROWSER=0`.
 
 ## Limitations
 
-- The `null` backend is a lifecycle/test backend only; it does not virtualize
-  hardware. Real virtualization requires `backend: "qemu_wasm"` and QEMU WASM
-  artifacts built with `npm run qemu-assets`.
+- Real virtualization requires QEMU WASM artifacts built with `npm run qemu-assets`.
 - Guest operating system images are not redistributed. The example configs in
   `examples/*/config.json` expect user-supplied ISO files under `images/`.
 - QEMU WASM targets x86_64 guests only.

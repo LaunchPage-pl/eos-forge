@@ -309,14 +309,11 @@ export const eos = {
 			},
 			async run() {
 				if (state.started) return vm;
-				// Attach qemu_wasm backend only when the config requests it.
-				if (config.backend === 'qemu_wasm') {
-					state.qemuModuleUrl = options.qemu?.module || new URL('./qemu-wasm-module.js', import.meta.url).href;
-					const { installQemuBackend } = await import('./qemu-backend.js');
-					const backend = installQemuBackend(mod, state, state.qemuModuleUrl);
-					if (mod._eos_machine_set_backend(handle, backend.id) !== 0) {
-						throw new Error('eos.run: cannot attach qemu_wasm backend');
-					}
+				state.qemuModuleUrl = options.qemu?.module || new URL('./qemu-wasm-module.js', import.meta.url).href;
+				const { installQemuBackend } = await import('./qemu-backend.js');
+				const backend = installQemuBackend(mod, state, state.qemuModuleUrl);
+				if (mod._eos_machine_set_backend(handle, backend.id) !== 0) {
+					throw new Error('eos.run: cannot attach backend');
 				}
 				if (mod._eos_machine_start(handle) !== 0) {
 					throw new Error('eos.run: machine failed to start');

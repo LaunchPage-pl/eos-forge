@@ -1,24 +1,26 @@
 {
   "version": 1,
-  "name": "basic-boot-floppy",
-  "backend": "null",
-  "memory": 67108864,
-  "vga_memory": 4194304,
-  "boot_order": "floppy",
+  "name": "basic-qemu",
+  "memory": 134217728,
+  "vga_memory": 8388608,
+  "qemu_wasm": "../../vendor/qemu_wasm/qemu-system-x86_64.wasm",
+  "qemu_js": "../../vendor/qemu_wasm/qemu-system-x86_64.js",
+  "bios": "../../vendor/qemu_wasm/pc-bios/bios-256k.bin",
+  "vga_bios": "../../vendor/qemu_wasm/pc-bios/vgabios-stdvga.bin",
+  "boot_order": "cdrom",
   "devices": {
     "keyboard": true,
     "mouse": true
   },
   "display": {
     "width": 720,
-    "height": 480,
+    "height": 400,
     "depth": 32
   },
   "media": [
     {
-      "type": "fda",
-      "url": "../../tests/fixtures/boot.flp"
+      "type": "cdrom",
+      "url": "../../images/linux.iso"
     }
-  ],
-  "comment": "Self-contained demo guest: a real boot sector that prints to COM1 and VGA."
+  ]
 }

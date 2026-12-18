@@ -65,18 +65,4 @@ fn Backend* find_backend(int id)
 	return &backends[id - 1];
 }
 
-fn void register_noop_backend()
-{
-	Backend vtable;
-	vtable.init = &noop_init;
-	vtable.start = &noop_start;
-	vtable.pause = &noop_pause;
-	vtable.resume = &noop_resume;
-	vtable.stop = &noop_stop;
-	vtable.destroy = &noop_destroy;
-	vtable.tick = &noop_tick;
-	vtable.set_display = &noop_display;
-	vtable.key = &noop_key;
-	vtable.mouse = &noop_mouse;
-	register_backend("null", 4, &vtable);
-}
+// No built-in backends. The QEMU WASM backend is registered by the JS host.

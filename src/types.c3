@@ -26,13 +26,6 @@ enum MachineState
 	ERROR,
 }
 
-enum BackendKind
-{
-	INVALID,
-	QEMU_WASM,
-	NULL,
-}
-
 enum FirmwareKind
 {
 	AUTO,
@@ -51,7 +44,6 @@ struct Config
 {
 	int version;
 	char[MAX_NAME_LEN] name;
-	BackendKind backend;
 	uint memory;
 	uint vga_memory;
 	bool keyboard;
@@ -61,7 +53,7 @@ struct Config
 	int display_depth;
 	int media_count;
 	int boot_order; // 0 auto, 1 floppy, 2 cdrom, 3 hdd
-	int firmware; // FirmwareKind; UEFI is currently rejected
+	int firmware; // FirmwareKind
 	int filesystem_kind; // 0 none, 1 basefs+baseurl, 2 proxy_url
 	bool bzimage_initrd_from_filesystem;
 }

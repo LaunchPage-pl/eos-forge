@@ -212,21 +212,7 @@ fn bool parse_config(char* json, int len, char* err, int err_len, Config* out)
 	}
 	copy_string(out.name[0:MAX_NAME_LEN].ptr, MAX_NAME_LEN, name);
 
-	String backend;
-	if (!get_required_string(root, "backend", &backend, err, err_len, "config: missing 'backend'")) return false;
-	if (backend == "qemu_wasm" || backend == "x86_64")
-	{
-		out.backend = BackendKind.QEMU_WASM;
-	}
-	else if (backend == "null")
-	{
-		out.backend = BackendKind.NULL;
-	}
-	else
-	{
-		set_error(err, err_len, "config: backend must be 'qemu_wasm' or 'null'");
-		return false;
-	}
+	// Backend selection removed: QEMU WASM is the only backend.
 
 	int memory = 0;
 	if (!get_required_int(root, "memory", &memory, err, err_len, "config: missing 'memory'")) return false;
@@ -272,21 +258,18 @@ fn bool parse_config(char* json, int len, char* err, int err_len, Config* out)
 		return false;
 	}
 
-	// QEMU WASM backend requires qemu_wasm and qemu_js WASM artifact paths.
-	if (out.backend == BackendKind.QEMU_WASM)
+	// QEMU WASM requires qemu_wasm and qemu_js artifact paths.
+	String? qemu_wasm = root.get_string("qemu_wasm");
+	if (catch qemu_wasm)
 	{
-		String? qemu_wasm = root.get_string("qemu_wasm");
-		if (catch qemu_wasm)
-		{
-			set_error(err, err_len, "config: qemu_wasm backend requires 'qemu_wasm'");
-			return false;
-		}
-		String? qemu_js = root.get_string("qemu_js");
-		if (catch qemu_js)
-		{
-			set_error(err, err_len, "config: qemu_wasm backend requires 'qemu_js'");
-			return false;
-		}
+		set_error(err, err_len, "config: missing 'qemu_wasm'");
+		return false;
+	}
+	String? qemu_js = root.get_string("qemu_js");
+	if (catch qemu_js)
+	{
+		set_error(err, err_len, "config: missing 'qemu_js'");
+		return false;
 	}
 
 	out.keyboard = true;
@@ -350,11 +333,10 @@ fn void config_validates_minimal() @test
 {
 	Config config;
 	char[256] err;
-	String json = "{\"version\":1,\"name\":\"test\",\"backend\":\"null\",\"memory\":33554432}";
+	String json = "{\"version\":1,\"name\":\"test\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\"}";
 	assert(parse_config(json.ptr, (int)json.len, err[0:256].ptr, 256, &config));
 	assert(config.version == 1);
 	assert(config.memory == 33554432);
-	assert(config.backend == BackendKind.NULL);
 	assert((String)config.name[0:4] == "test");
 	assert(config.display_width == 1024);
 	assert(config.keyboard);
@@ -366,12 +348,12 @@ fn void config_rejects_bad_input() @test
 	char[256] err;
 	String bad_json = "{not json";
 	assert(!parse_config(bad_json.ptr, (int)bad_json.len, err[0:256].ptr, 256, &config));
-	String bad_version = "{\"version\":2,\"name\":\"t\",\"backend\":\"null\",\"memory\":33554432}";
+	String bad_version = "{\"version\":2,\"name\":\"t\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\"}";
 	assert(!parse_config(bad_version.ptr, (int)bad_version.len, err[0:256].ptr, 256, &config));
 	assert((String)err[0:40] == "config: unsupported version (expected 1)");
-	String bad_memory = "{\"version\":1,\"name\":\"t\",\"backend\":\"null\",\"memory\":1000}";
+	String bad_memory = "{\"version\":1,\"name\":\"t\",\"memory\":1000,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\"}";
 	assert(!parse_config(bad_memory.ptr, (int)bad_memory.len, err[0:256].ptr, 256, &config));
-	String missing_qemu = "{\"version\":1,\"name\":\"t\",\"backend\":\"qemu_wasm\",\"memory\":33554432}";
+	String missing_qemu = "{\"version\":1,\"name\":\"t\",\"memory\":33554432}";
 	assert(!parse_config(missing_qemu.ptr, (int)missing_qemu.len, err[0:256].ptr, 256, &config));
 }
 
@@ -379,7 +361,7 @@ fn void config_rejects_invalid_firmware() @test
 {
 	Config config;
 	char[256] err;
-	String json = "{\"version\":1,\"name\":\"t\",\"backend\":\"null\",\"memory\":33554432,\"firmware\":\"xen\"}";
+	String json = "{\"version\":1,\"name\":\"t\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\",\"firmware\":\"xen\"}";
 	assert(!parse_config(json.ptr, (int)json.len, err[0:256].ptr, 256, &config));
 	assert(err[0] != 0);
 }
@@ -388,12 +370,12 @@ fn void config_validates_filesystem_bridge() @test
 {
 	Config config;
 	char[256] err;
-	String json = "{\"version\":1,\"name\":\"t\",\"backend\":\"qemu_wasm\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\",\"filesystem\":{\"basefs\":\"basefs.json\",\"baseurl\":\"files\"},\"bzimage_initrd_from_filesystem\":true}";
+	String json = "{\"version\":1,\"name\":\"t\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\",\"filesystem\":{\"basefs\":\"basefs.json\",\"baseurl\":\"files\"},\"bzimage_initrd_from_filesystem\":true}";
 	assert(parse_config(json.ptr, (int)json.len, err[0:256].ptr, 256, &config));
 	assert(config.filesystem_kind == 1);
 	assert(config.bzimage_initrd_from_filesystem);
 
-	String proxy = "{\"version\":1,\"name\":\"t\",\"backend\":\"qemu_wasm\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\",\"filesystem\":{\"proxy_url\":\"ws://localhost:9000\"}}";
+	String proxy = "{\"version\":1,\"name\":\"t\",\"memory\":33554432,\"qemu_wasm\":\"qemu.wasm\",\"qemu_js\":\"qemu.js\",\"filesystem\":{\"proxy_url\":\"ws://localhost:9000\"}}";
 	assert(parse_config(proxy.ptr, (int)proxy.len, err[0:256].ptr, 256, &config));
 	assert(config.filesystem_kind == 2);
 	assert(!config.bzimage_initrd_from_filesystem);
