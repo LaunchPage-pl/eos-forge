@@ -6,6 +6,8 @@ import path from 'node:path';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import QemuMachine from '../js/qemu-wasm-module.js';
+import { capturedConfig } from './fixtures/capturing-qemu-module.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist');
@@ -213,6 +215,23 @@ test('example pages use the public SDK, not the internal host API', async () => 
 	assert.match(classicExample, /Forge\.create\(/);
 	assert.match(classicExample, /await vm\.start\(/);
 	assert.doesNotMatch(classicExample, /eos\.js|build\/eos-forge/);
+});
+
+test('QEMU module config gives pthread workers an absolute main module URL', async () => {
+	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
+	const machine = new QemuMachine({
+		qemuJsUrl: jsUrl,
+		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+		qemuWorkerUrl: 'https://forge.example/machine/qemu.worker.js',
+	});
+	machine._prepareAssets = async () => ({ files: [], args: [] });
+	await machine.init();
+
+	const config = capturedConfig();
+	assert.equal(config.mainScriptUrlOrBlob, jsUrl);
+	assert.equal(config.locateFile('qemu-system-x86_64.wasm'), 'https://forge.example/machine/qemu.wasm');
+	assert.equal(config.locateFile('qemu-system-x86_64.worker.js'), 'https://forge.example/machine/qemu.worker.js');
+	assert.equal(machine.ready, true);
 });
 
 test('distributed notice keeps the full QEMU GPLv2/source notice', async () => {

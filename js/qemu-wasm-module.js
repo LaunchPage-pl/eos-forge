@@ -249,6 +249,11 @@ export default class QemuMachine {
 		};
 		const moduleConfig = {
 			arguments: args,
+			// Emscripten's pthread workers re-import the main module. The
+			// upstream worker falls back to `import('./qemu-system-x86_64')`
+			// (extensionless) when this is unset, which 404s on static hosts.
+			// Always give it the absolute, SDK-owned URL of the main module.
+			mainScriptUrlOrBlob: jsUrl,
 			pty: this._makePty(),
 			locateFile: (name) => {
 				if (name.endsWith('.wasm')) return wasmUrl;
