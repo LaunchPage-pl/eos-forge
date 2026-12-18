@@ -32,15 +32,24 @@ Kompilacja WASM idzie na WSL (potrzebny `c3c` + `emcc`), a serwer HTTP możesz o
 
 4. **Przygotuj obraz gościa** — ustaw w `examples/basic/config.json` ścieżkę `media[0].url` do swojego obrazu (np. `../../images/linux.iso`) i włóż plik pod `images/`.
 
-5. **Uruchom serwer HTTP** (Windows / Git Bash, w katalogu repo):
+5. **Uruchom serwer HTTP** (Windows, w katalogu repo):
+
+   PowerShell (najprostsze na Windows):
    ```powershell
+   npm run debug:win
+   ```
+
+   Git Bash:
+   ```bash
    npm run debug
    ```
-   Jeśli port 8080 jest zajęty:
+
+   Jeśli port 8080 jest zajęty (PowerShell):
    ```powershell
-   $env:PORT=8081; npm run debug
+   $env:PORT="8081"; npm run debug:win
    ```
-   Można też ręcznie: `python3 -m http.server 8080`
+
+   Można też ręcznie: `python -m http.server 8080 --bind 127.0.0.1`
 
 6. **Otwórz w przeglądarce**:
    - `http://localhost:8080/examples/basic/index.html`

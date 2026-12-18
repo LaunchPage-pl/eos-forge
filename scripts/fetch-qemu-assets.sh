@@ -19,8 +19,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-# Pinned upstream commit of ktock/qemu-wasm.
-QEMU_WASM_COMMIT="${QEMU_WASM_COMMIT:-main}"
+# Pinned upstream commit/branch of ktock/qemu-wasm (default branch is master).
+QEMU_WASM_COMMIT="${QEMU_WASM_COMMIT:-master}"
 QEMU_WASM_REPO="${QEMU_WASM_REPO:-https://github.com/ktock/qemu-wasm.git}"
 
 VENDOR="$ROOT/vendor/qemu_wasm"
@@ -34,19 +34,23 @@ echo
 
 # Check for Emscripten.
 if ! command -v emcc >/dev/null 2>&1; then
-	echo "note: emcc not on PATH; trying /home/iskra/emsdk/emsdk_env.sh" >&2
-	if [[ -f /home/iskra/emsdk/emsdk_env.sh ]]; then
-		# shellcheck disable=SC1091
-		source /home/iskra/emsdk/emsdk_env.sh >/dev/null 2>&1 || true
-	fi
+	for emsdk_env in "${EMSDK:-}/emsdk_env.sh" "$HOME/emsdk/emsdk_env.sh" "/home/iskra/emsdk/emsdk_env.sh"; do
+		if [[ -f "$emsdk_env" ]]; then
+			echo "note: emcc not on PATH; trying $emsdk_env" >&2
+			# shellcheck disable=SC1091
+			source "$emsdk_env" >/dev/null 2>&1 || true
+			break
+		fi
+	done
 fi
 
 if command -v emcc >/dev/null 2>&1; then
 	echo "emcc found: $(emcc --version | head -1)"
 else
-	echo "warning: emcc not found — cannot build QEMU WASM locally." >&2
-	echo "         Use the Dockerfile in vendor/qemu_wasm or install emsdk." >&2
-	exit 0
+	echo "error: emcc not found — cannot build QEMU WASM." >&2
+	echo "Install emsdk (https://emscripten.org/docs/getting_started/downloads.html) and ensure emcc is on PATH." >&2
+	echo "On WSL/Linux you can also set EMSDK=/path/to/emsdk before running this script." >&2
+	exit 1
 fi
 
 # If we already have artifacts, skip.
@@ -71,7 +75,8 @@ emconfigure ./configure --static --target-list=x86_64-softmmu --cpu=wasm32 --cro
 	--extra-cflags="$EXTRA_CFLAGS" --extra-cxxflags="$EXTRA_CFLAGS" \
 	--extra-ldflags="-sEXPORTED_RUNTIME_METHODS=getTempRet0,setTempRet0,addFunction,removeFunction,TTY,FS"
 
-emmake make -j"$(nproc)" qemu-system-x86_64
+JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+emmake make -j"$JOBS" qemu-system-x86_64
 
 # Copy artifacts.
 cp -v qemu-system-x86_64 "$VENDOR/qemu-system-x86_64.wasm" 2>/dev/null || true

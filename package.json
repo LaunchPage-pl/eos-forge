@@ -10,6 +10,7 @@
     "build": "bash scripts/build.sh",
     "fixture": "bash scripts/fixtures.sh",
     "debug": "bash debug-start.sh",
+    "debug:win": "powershell -ExecutionPolicy Bypass -File debug-start.ps1",
     "test": "bash scripts/test.sh",
     "test:core": "c3c test eos-forge-native",
     "test:host": "bash scripts/build.sh && node --test tests/host.test.mjs"
