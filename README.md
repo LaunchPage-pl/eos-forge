@@ -136,7 +136,7 @@ Pierwsza działająca wersja jest gotowa. Rdzeń C3 kompiluje się do WASM
 jest `./eos.js` (cienki re-eksport implementacji z `./js/eos.js`, ustawiony też
 jako `main` w `package.json`). Prawdziwą wirtualizację x86_64 zapewnia QEMU
 skompilowany do WebAssembly
-(`https://github.com/ktock/qemu-wasm`) — bez v86_64 i bez własnego emulatora.
+(`https://github.com/ktock/qemu-wasm`) — bez własnego emulatora.
 
 ```mermaid
 flowchart LR
@@ -255,42 +255,18 @@ stateDiagram-v2
 - `config.firmware` przyjmuje `auto`/`bios`/`uefi`. Oba tryby (BIOS via SeaBIOS
   oraz UEFI via OVMF) są obsługiwane przez backend QEMU WASM.
 
-### Odwrotny CSM (RCSM64)
-
-- `lib/rcsm.c3l/guest/` zawiera **uruchamiany** łańcuch
-  `BIOS → RCSM64 w long mode → „OS”`: boot sector ładuje shim, shim przechodzi
-  do trybu 64-bit, wystawia tabelę `EFI_SYSTEM_TABLE` (EFI 2.x) pod `0x20000`,
-  a 64-bitowy payload woła jej usługi zamiast BIOS-int. Gość widzi interfejs w
-  stylu EFI; w rzeczywistości działa na BIOS-ie.
-- Usługi naprawdę działają: `GetMemoryMap()` czyta E820 i wycina regiony shimu,
-  `AllocatePool()`/`FreePool()` zarządzają listą wolnych bloków z coalescingiem,
-  ConOut zapisuje na VGA/COM1, a ConIn czyta klawisze PS/2. `ExitBootServices()`
-  sprawdza aktualny `MapKey`, a `Stall()` używa PIT. Statusy błędów mają bit 63.
-- Artefakt `build/rcsm.flp` powstaje przez `npm run fixture`; test hosta
-  sprawdza na COM1 m.in. `EFI MEMORY MAP OK`, `EFI POOL OK`, `EFI CONIN OK`,
-  `EFI BOOT SERVICES OK`, `UEFI OS OK (via RCSM64)` i wstrzykuje klawisz `a`.
-- Część `lib/rcsm.c3l/src/*.c3` pozostaje modelowym kontraktem interfejsu
-  w C3. Nie ma już API `vm.rcsm`, `eos_rcsm_*` ani flag `windows11Ready`.
-- To nie jest OVMF ani prawdziwy system EFI. Szczegóły i granice:
-  [docs/RCSM.md](docs/RCSM.md).
-
 ### Szybki start
 
 ```bash
 npm run qemu-assets  # QEMU WASM artifacts (wymaga Docker + sieć)
 npm run build        # C3 → WASM
-npm run fixture      # NASM → boot.flp + build/rcsm.flp
+npm run fixture      # NASM → boot.flp
 npm test             # testy C3 + integracja QEMU WASM
 npm run debug        # serwer HTTP przykładu
 ```
 
-Przykład pod `http://127.0.0.1:8080/examples/qemu-wasm/index.html` uruchamia
-x86_64 gościa z backendem QEMU WASM. Przykład
-`http://127.0.0.1:8080/examples/efi/` bootuje łańcuch
-`BIOS → RCSM64 (long mode) → „UEFI OS”` i pokazuje na COM1, że 64-bitowy gość
-używa EFI-style mapy pamięci E820, puli alokatora, ConOut/ConIn i Boot Services
-zamiast BIOS-int. To wciąż nie jest prawdziwy UEFI — granice opisuje
-[docs/RCSM.md](docs/RCSM.md).
+Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` uruchamia demo z backendem `null`. Przykład
+`http://127.0.0.1:8080/examples/qemu-wasm/index.html` uruchamia x86_64 gościa z backendem QEMU WASM (wymaga `npm run qemu-assets`).
 
 ### Dokumentacja
 
@@ -301,5 +277,4 @@ zamiast BIOS-int. To wciąż nie jest prawdziwy UEFI — granice opisuje
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build, testy, debug i rozwiązywanie problemów. |
 | [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | Zakres wersji v0.1 i struktura repo. |
 | [docs/ABI.md](docs/ABI.md) | Kontrakt WASM, zdarzenia i schemat konfiguracji. |
-| [docs/RCSM.md](docs/RCSM.md) | Odwrotny CSM w C3: możliwości, API i ograniczenia. |
 | [docs/LICENSES.md](docs/LICENSES.md) | Licencje zależności i narzędzi build-time. |

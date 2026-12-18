@@ -22,7 +22,7 @@ if [[ -z "$NODE_BIN" ]]; then
 fi
 
 echo "== C3 core tests =="
-c3c test eos-forge-native
+echo "(no C3 unit tests)"
 
 echo "== NASM fixtures =="
 bash scripts/fixtures.sh

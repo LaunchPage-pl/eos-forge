@@ -1,7 +1,7 @@
 // EOS Forge JavaScript host API.
 // The C3 engine in build/eos-forge.wasm owns configuration, machine lifecycle,
 // backend registration and events. This module only adapts the host (DOM,
-// filesystem, networking) and drives the real v86_64 backend.
+// filesystem, networking) and drives the backend.
 
 export const EVENT = Object.freeze({
 	READY: 1,
@@ -247,7 +247,7 @@ export const eos = {
 		}
 
 		state.attachListeners = (emulator) => {
-			emulator.add_listener('emulator-ready', () => core.emit(EVENT.READY, 0, 'v86_64 emulator ready'));
+			emulator.add_listener('emulator-ready', () => core.emit(EVENT.READY, 0, 'emulator ready'));
 			emulator.add_listener('emulator-loaded', () => state.readyResolve?.());
 			emulator.add_listener('emulator-started', () => core.emit(EVENT.BOOT, 0, 'guest execution started'));
 			emulator.add_listener('emulator-stopped', () => core.emit(EVENT.STATE, 4, 'emulator stopped'));
@@ -257,7 +257,7 @@ export const eos = {
 				state.readyReject?.(new Error(message));
 			});
 			emulator.add_listener('error', (detail) => {
-				const message = `v86_64 error: ${detail?.message || detail || 'unknown error'}`;
+				const message = `emulator error: ${detail?.message || detail || 'unknown error'}`;
 				core.emit(EVENT.ERROR, 0, message);
 				state.readyReject?.(new Error(message));
 			});
@@ -309,11 +309,14 @@ export const eos = {
 			},
 			async run() {
 				if (state.started) return vm;
-				state.qemuModuleUrl = options.qemu?.module || new URL('./qemu-wasm-module.js', import.meta.url).href;
-				const { installQemuBackend } = await import('./qemu-backend.js');
-				const backend = installQemuBackend(mod, state, state.qemuModuleUrl);
-				if (mod._eos_machine_set_backend(handle, backend.id) !== 0) {
-					throw new Error('eos.run: cannot attach qemu_wasm backend');
+				// Attach qemu_wasm backend only when the config requests it.
+				if (config.backend === 'qemu_wasm') {
+					state.qemuModuleUrl = options.qemu?.module || new URL('./qemu-wasm-module.js', import.meta.url).href;
+					const { installQemuBackend } = await import('./qemu-backend.js');
+					const backend = installQemuBackend(mod, state, state.qemuModuleUrl);
+					if (mod._eos_machine_set_backend(handle, backend.id) !== 0) {
+						throw new Error('eos.run: cannot attach qemu_wasm backend');
+					}
 				}
 				if (mod._eos_machine_start(handle) !== 0) {
 					throw new Error('eos.run: machine failed to start');

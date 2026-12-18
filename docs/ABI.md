@@ -24,13 +24,8 @@ authority; this document is the host contract.
 | `eos_input_key(handle, code, down)` | Sends a key scancode to the backend. |
 | `eos_input_mouse(handle, dx, dy, buttons)` | Sends relative mouse input to the backend. |
 
-RCSM64 is not part of this ABI. It runs inside the guest as a BIOS-loaded shim
-that switches to 64-bit long mode and publishes a spoofed EFI 2.x system table
-(`lib/rcsm.c3l/guest/`), not as host-visible capability flags. See
-`docs/RCSM.md`.
-
 Emscripten exports `_malloc`, `_free`, `UTF8ToString`, `stringToUTF8`,
-`addFunction`, `removeFunction`, `HEAPU8` and `HEAPU32` for the host glue.
+`addFunction`, `removeFunction`, `HEAP8` and `HEAP32` for the host glue.
 
 ## Machine states
 
@@ -50,7 +45,7 @@ Emscripten exports `_malloc`, `_free`, `UTF8ToString`, `stringToUTF8`,
 
 | Code | JS name | Meaning |
 | --- | --- | --- |
-| 1 | `ready` | v86_64 emulator initialized. |
+| 1 | `ready` | Emulator initialized. |
 | 2 | `warning` | Validation or runtime warning. |
 | 3 | `error` | Initialization, download or backend error. |
 | 4 | `state` | Machine lifecycle change; `code` is the state. |
@@ -83,7 +78,7 @@ newest 128 events.
 | 72 | `mouse(handle, dx, dy, buttons) -> int` |
 
 Function fields are WebAssembly table indices created with
-`Module.addFunction(fn, signature)`. `js/v86-backend.js` builds this structure
+`Module.addFunction(fn, signature)`. `js/qemu-backend.js` builds this structure
 and is the only place that knows the layout.
 
 ## Config schema
@@ -92,7 +87,7 @@ and is the only place that knows the layout.
 {
   "version": 1,
   "name": "service-name",
-  "backend": "x86_64",
+  "backend": "qemu_wasm",
   "memory": 268435456,
   "vga_memory": 8388608,
   "bios": "path/to/seabios.bin",
@@ -111,7 +106,7 @@ and is the only place that knows the layout.
 ```
 
 Required: `version` (must be `1`), `name` (1..63 characters), `backend`
-(`x86_64` or `null`), `memory` (power of two, 16 MiB..1 GiB). For `x86_64`,
+(`qemu_wasm` or `null`), `memory` (power of two, 16 MiB..1 GiB). For `qemu_wasm`,
 `bios` and `vga_bios` are required. Optional `vga_memory` must be a power of
 two in 1..64 MiB. `boot_order` accepts `auto`, `floppy`, `cdrom` or `hdd`.
 Media types: `fda`, `fdb`, `cdrom`, `hda`, `hdb`, `bzimage`, `initrd`,
@@ -122,18 +117,15 @@ human notes in example configs and produces no warning.
 ### Firmware selection
 
 `firmware` accepts `auto` (default) or `bios`, both of which select the
-SeaBIOS-compatible path used by v86_64. The value `uefi` is **rejected during
-validation** with an explicit error: the vendored build ships SeaBIOS/VGABIOS
-and no `OVMF.fd`, so EOS Forge does not pretend to support it. The upstream
-`copy/v86` UEFI request is issue #263 (open since 2018); the
-`portlandhodl/v86_64` README does not claim UEFI support. Adding real UEFI would
-require an emulator/firmware that can boot OVMF.
+SeaBIOS-compatible path. The value `uefi` requires `ovmf_code` and `ovmf_vars`
+paths pointing to QEMU pc-bios images; without them validation fails with an
+explicit error.
 
-### Filesystem bridge (v86_64 9p)
+### Filesystem bridge (9p)
 
 The optional `filesystem` object accepts exactly one of these forms:
 
-- `basefs` + `baseurl` — a v86 JSON filesystem manifest and the directory that
+- `basefs` + `baseurl` — a JSON filesystem manifest and the directory that
   stores its content-addressed blobs. Paths are resolved relative to the config
   file, like media and BIOS paths.
 - `proxy_url` — a 9p proxy supplied by the host runtime.

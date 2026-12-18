@@ -214,9 +214,9 @@ fn bool parse_config(char* json, int len, char* err, int err_len, Config* out)
 
 	String backend;
 	if (!get_required_string(root, "backend", &backend, err, err_len, "config: missing 'backend'")) return false;
-	if (backend == "x86_64")
+	if (backend == "qemu_wasm" || backend == "x86_64")
 	{
-		out.backend = BackendKind.X86_64;
+		out.backend = BackendKind.QEMU_WASM;
 	}
 	else if (backend == "null")
 	{
@@ -224,7 +224,7 @@ fn bool parse_config(char* json, int len, char* err, int err_len, Config* out)
 	}
 	else
 	{
-		set_error(err, err_len, "config: backend must be 'x86_64' or 'null'");
+		set_error(err, err_len, "config: backend must be 'qemu_wasm' or 'null'");
 		return false;
 	}
 

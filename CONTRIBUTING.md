@@ -8,7 +8,7 @@ musi być napisana **po polsku**. Dotyczy to w szczególności:
 - plików `*.md` w katalogu głównym i w `docs/`;
 - komentarzy w plikach konfiguracyjnych i skryptach powłoki;
 - opisów w `README.md`, `IMPLEMENTATION.md`, `ARCHITECTURE.md`,
-  `ABI.md`, `RCSM.md`, `LICENSES.md`, `THIRD_PARTY_LICENSES.md`;
+  `ABI.md`, `LICENSES.md`, `THIRD_PARTY_LICENSES.md`;
 - plików pomocy w `examples/` i `tests/`.
 
 Dokumentacja po angielsku jest niedozwolona (z wyjątkiem nazw własnych,

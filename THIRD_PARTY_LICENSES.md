@@ -31,20 +31,9 @@ Emscripten.
 - License: MIT License
 - Used to compile QEMU to WebAssembly; not redistributed in this repository.
 
-## v86_64 (existing backend, unchanged)
-
-EOS Forge continues to reuse [`portlandhodl/v86_64`](https://github.com/portlandhodl/v86_64)
-at commit `c394574477b57eadfc859f593b4aecb08fa37cb6`.
-
-- Main license: Simplified BSD License — `vendor/v86_64/LICENSE`.
-- Floppy controller portions derived from QEMU: MIT License —
-  `vendor/v86_64/LICENSE.MIT`.
-- Provenance and hashes: `vendor/v86_64/NOTICE`.
-
 ## Build-time tooling
 
-- `esbuild` 0.28.2 (MIT License) — used to bundle v86_64 JS. Build tool only.
-- Emscripten `emcc` 6.0.12 (MIT License) — used to build QEMU WASM. Build tool
+- Emscripten `emcc` (MIT License) — used to build QEMU WASM. Build tool
   only; not redistributed.
 
 ## Guest images

@@ -3,8 +3,6 @@
   "warnings": [ "no-unused" ],
   "version": "0.1.0",
   "sources": [ "src/**" ],
-  "dependency-search-paths": [ "lib" ],
-  "dependencies": [ "rcsm" ],
   "build-dir": "build",
   "output": "build",
   "targets": {
@@ -20,11 +18,6 @@
         "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']",
         "-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,UTF8ToString,stringToUTF8,lengthBytesUTF8,ccall,cwrap,HEAPU8,HEAPU32"
       ]
-    },
-    "eos-forge-native": {
-      "type": "executable",
-      "target": "linux-x64",
-      "test-sources": [ "tests/rcsm.test.c3" ]
     }
   },
   "cpu": "generic",
