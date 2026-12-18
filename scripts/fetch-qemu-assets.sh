@@ -68,7 +68,8 @@ docker build -t eos-forge-qemu-wasm-build - < "$TMP/qemu-wasm/Dockerfile"
 
 echo "Starting build container ..."
 docker rm -f build-qemu-wasm >/dev/null 2>&1 || true
-docker run --rm -d --name build-qemu-wasm -v "$TMP/qemu-wasm":/qemu/:ro eos-forge-qemu-wasm-build >/dev/null
+# Mount as rw: meson may need to initialize subprojects (e.g. dtc) in the source tree.
+docker run --rm -d --name build-qemu-wasm -v "$TMP/qemu-wasm":/qemu eos-forge-qemu-wasm-build >/dev/null
 
 echo "Configuring + building qemu-system-x86_64 (this takes a while) ..."
 EXTRA_CFLAGS="-O3 -g -Wno-error=unused-command-line-argument -matomics -mbulk-memory -DNDEBUG -DG_DISABLE_ASSERT -D_GNU_SOURCE -sASYNCIFY=1 -pthread -sPROXY_TO_PTHREAD=1 -sFORCE_FILESYSTEM -sALLOW_TABLE_GROWTH -sTOTAL_MEMORY=2300MB -sWASM_BIGINT -sMALLOC=mimalloc --js-library=/build/node_modules/xterm-pty/emscripten-pty.js -sEXPORT_ES6=1 -sASYNCIFY_IMPORTS=ffi_call_js"
