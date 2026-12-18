@@ -56,6 +56,13 @@ trap cleanup EXIT
 echo "Cloning $QEMU_WASM_REPO@$QEMU_WASM_COMMIT ..."
 git clone --quiet --depth 1 --branch "$QEMU_WASM_COMMIT" "$QEMU_WASM_REPO" "$TMP/qemu-wasm"
 
+# Patch upstream Dockerfile for moved/unstable zlib URL (zlib.net removes old releases).
+# Use the stable GitHub release mirror / fossils path.
+if grep -q 'https://zlib.net/zlib-$ZLIB_VERSION.tar.xz' "$TMP/qemu-wasm/Dockerfile"; then
+	echo "Patching Dockerfile zlib URL to stable mirror ..."
+	sed -i 's|https://zlib.net/zlib-$ZLIB_VERSION.tar.xz|https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLIB_VERSION.tar.xz|g' "$TMP/qemu-wasm/Dockerfile"
+fi
+
 echo "Building Docker image (qemu-wasm deps) ..."
 docker build -t eos-forge-qemu-wasm-build - < "$TMP/qemu-wasm/Dockerfile"
 
