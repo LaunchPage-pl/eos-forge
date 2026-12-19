@@ -15,9 +15,11 @@
     "memory": { "type": "integer", "minimum": 16777216, "maximum": 1073741824 },
     "template": { "type": "boolean" },
     "bootOrder": { "enum": ["auto", "floppy", "cdrom", "hdd"] },
-    "firmware": { "const": "bios" },
+    "firmware": { "enum": ["bios", "uefi"] },
     "kernel": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
     "initrd": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
+    "ovmfCode": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
+    "ovmfVars": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
     "cmdline": { "type": "string", "maxLength": 4096 },
     "media": {
       "type": "array",
@@ -49,9 +51,14 @@
       "then": {
         "anyOf": [
           { "required": ["kernel"] },
-          { "properties": { "media": { "minItems": 1 } }, "required": ["media"] }
+          { "properties": { "media": { "minItems": 1 } }, "required": ["media"] },
+          { "properties": { "firmware": { "const": "uefi" } }, "required": ["firmware", "ovmfCode", "ovmfVars"] }
         ]
       }
+    },
+    {
+      "if": { "properties": { "firmware": { "const": "uefi" } }, "required": ["firmware"] },
+      "then": { "required": ["ovmfCode", "ovmfVars"] }
     }
   ]
 }

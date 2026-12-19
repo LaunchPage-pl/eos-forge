@@ -57,6 +57,10 @@ if [[ -f "$QEMU_VENDOR/qemu-system-x86_64.wasm" && -f "$QEMU_VENDOR/qemu-system-
 		mkdir -p "$MACHINE/pc-bios"
 		cp "$QEMU_VENDOR/pc-bios"/* "$MACHINE/pc-bios/"
 	fi
+	if [[ -d "$QEMU_VENDOR/firmware" ]]; then
+		mkdir -p "$MACHINE/firmware"
+		cp "$QEMU_VENDOR/firmware"/* "$MACHINE/firmware/" 2>/dev/null || true
+	fi
 	if [[ -d "$QEMU_VENDOR/guest" ]]; then
 		mkdir -p "$MACHINE/guest"
 		cp "$QEMU_VENDOR/guest"/* "$MACHINE/guest/" 2>/dev/null || true

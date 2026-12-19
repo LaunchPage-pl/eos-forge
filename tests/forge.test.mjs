@@ -198,7 +198,7 @@ test('static distribution has required public URLs', async () => {
 		'forge.js', 'forge.global.js', 'forge.esm.js',
 		'machine/eos.wasm', 'machine/eos.js', 'machine/eos-host.js',
 		'machine/qemu.wasm', 'machine/qemu.js', 'machine/qemu.worker.js',
-		'systems/linux.json', 'systems/freebsd.json', 'systems/windows.json',
+		'systems/linux.json', 'systems/freebsd.json', 'systems/windows.json', 'systems/efi-shell.json',
 		'systems/schema.json', 'docs/index.html', 'LICENSE.txt', 'THIRD-PARTY.md',
 		'examples/forge/index.html', 'examples/forge/classic.html',
 	]) {
@@ -210,7 +210,7 @@ test('static distribution has required public URLs', async () => {
 test('example pages use the public SDK, not the internal host API', async () => {
 	const esmExample = await fs.readFile(path.join(DIST, 'examples/forge/index.html'), 'utf8');
 	assert.match(esmExample, /import Forge from '\/forge\.js'/);
-	assert.match(esmExample, /Forge\.create\(\{ system: '\/systems\/linux\.json' \}\)/);
+	assert.match(esmExample, /Forge\.create\(\{ system: '\/systems\/efi-shell\.json' \}\)/);
 	assert.match(esmExample, /<canvas id="screen" width="1024" height="768"><\/canvas>/);
 	assert.match(esmExample, /vm\.display\.mount\(byId\('screen'\)\)/);
 	assert.match(esmExample, /vm\.on\('/);
@@ -219,7 +219,7 @@ test('example pages use the public SDK, not the internal host API', async () => 
 
 	const classicExample = await fs.readFile(path.join(DIST, 'examples/forge/classic.html'), 'utf8');
 	assert.match(classicExample, /<script src="\/forge\.global\.js"><\/script>/);
-	assert.match(classicExample, /Forge\.create\(/);
+	assert.match(classicExample, /Forge\.create\(\{ system: '\/systems\/efi-shell\.json' \}\)/);
 	assert.match(classicExample, /await vm\.start\(/);
 	assert.match(classicExample, /<canvas id="screen" width="1024" height="768"><\/canvas>/);
 	assert.match(classicExample, /vm\.display\.mount\(document\.getElementById\('screen'\)\)/);

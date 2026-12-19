@@ -226,14 +226,23 @@ function createForge(entryUrl) {
 		if (raw.bootOrder !== undefined && !BOOT_ORDERS.includes(raw.bootOrder)) {
 			errors.push(`'bootOrder' must be one of ${BOOT_ORDERS.join(', ')}`);
 		}
-		// OVMF boot is accepted by the C3 validator but not implemented by the
-		// current QEMU adapter, so the Forge schema rejects it explicitly.
-		if (raw.firmware !== undefined && raw.firmware !== 'bios') {
-			errors.push("'firmware' must be 'bios' (UEFI is not implemented by this engine)");
+		if (raw.firmware !== undefined && raw.firmware !== 'bios' && raw.firmware !== 'uefi') {
+			errors.push("'firmware' must be 'bios' or 'uefi'");
 		}
 		if (raw.cmdline !== undefined) stringField(errors, raw.cmdline, 'cmdline', { max: 4096, allowEmpty: true });
 		if (raw.kernel !== undefined) stringField(errors, raw.kernel, 'kernel', { max: 2048 });
 		if (raw.initrd !== undefined) stringField(errors, raw.initrd, 'initrd', { max: 2048 });
+		if (raw.ovmfCode !== undefined) stringField(errors, raw.ovmfCode, 'ovmfCode', { max: 2048 });
+		if (raw.ovmfVars !== undefined) stringField(errors, raw.ovmfVars, 'ovmfVars', { max: 2048 });
+		if (raw.firmware === 'uefi' && typeof raw.ovmfCode !== 'string') {
+			errors.push("'ovmfCode' is required when 'firmware' is 'uefi'");
+		}
+		if (raw.firmware === 'uefi' && typeof raw.ovmfVars !== 'string') {
+			errors.push("'ovmfVars' is required when 'firmware' is 'uefi'");
+		}
+		if (raw.firmware !== 'uefi' && (raw.ovmfCode !== undefined || raw.ovmfVars !== undefined)) {
+			errors.push("'ovmfCode'/'ovmfVars' require 'firmware' to be 'uefi'");
+		}
 
 		const media = [];
 		if (raw.media !== undefined) {
@@ -279,7 +288,7 @@ function createForge(entryUrl) {
 
 		const allowed = [
 			'schema', 'name', 'description', 'notes', 'engine', 'memory', 'template',
-			'bootOrder', 'firmware', 'cmdline', 'kernel', 'initrd', 'media', 'display',
+			'bootOrder', 'firmware', 'cmdline', 'kernel', 'initrd', 'ovmfCode', 'ovmfVars', 'media', 'display',
 		];
 		const extraKeys = Object.keys(raw).filter((key) => !allowed.includes(key));
 		if (extraKeys.length) {
@@ -288,13 +297,14 @@ function createForge(entryUrl) {
 
 		// A non-template configuration must have a boot source. Templates may be
 		// intentionally unbootable and are clearly marked for SDK consumers.
-		if (!raw.template && !raw.kernel && media.length === 0) {
-			errors.push("a non-template system needs 'kernel' or at least one 'media' entry");
+		if (!raw.template && !raw.kernel && media.length === 0 && raw.firmware !== 'uefi') {
+			errors.push("a non-template system needs 'kernel', at least one 'media' entry, or UEFI firmware");
 		}
 
 		// Validate URL syntax here as well so bad configs fail before download.
 		for (const [label, spec] of [
 			['kernel', raw.kernel], ['initrd', raw.initrd],
+			['ovmfCode', raw.ovmfCode], ['ovmfVars', raw.ovmfVars],
 			...media.map((entry, i) => [`media[${i}].url`, entry.url]),
 		]) {
 			if (typeof spec !== 'string') continue;
@@ -322,6 +332,8 @@ function createForge(entryUrl) {
 				cmdline: raw.cmdline || '',
 				kernel: raw.kernel,
 				initrd: raw.initrd,
+				ovmfCode: raw.ovmfCode,
+				ovmfVars: raw.ovmfVars,
 				media,
 				display,
 			},
@@ -340,10 +352,8 @@ function createForge(entryUrl) {
 			vga_memory: 8 * 1024 * 1024,
 			qemu_wasm: new URL('qemu.wasm', machine).href,
 			qemu_js: new URL('qemu.js', machine).href,
-			bios: new URL('pc-bios/bios-256k.bin', machine).href,
-			vga_bios: new URL('pc-bios/vgabios-stdvga.bin', machine).href,
 			boot_order: system.bootOrder,
-			firmware: 'bios',
+			firmware: system.firmware || 'bios',
 			devices: { keyboard: false, mouse: false },
 			// The SDK owns the display backend. System JSON may only choose the
 			// geometry; it cannot inject an engine module or executable URL.
@@ -352,6 +362,12 @@ function createForge(entryUrl) {
 				type: entry.type, url: resolve(entry.url), async: entry.async,
 			})),
 		};
+		if (system.firmware !== 'uefi') {
+			config.bios = new URL('pc-bios/bios-256k.bin', machine).href;
+			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
+		}
+		if (system.ovmfCode) config.ovmf_code = resolve(system.ovmfCode);
+		if (system.ovmfVars) config.ovmf_vars = resolve(system.ovmfVars);
 		if (system.kernel) config.kernel = resolve(system.kernel);
 		if (system.initrd) config.initrd = resolve(system.initrd);
 		if (system.cmdline) config.cmdline = system.cmdline;

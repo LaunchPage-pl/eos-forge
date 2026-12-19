@@ -28,12 +28,12 @@
 		(async function () {
 			var status = document.getElementById('status');
 			try {
-				var vm = await Forge.create({ system: '/systems/linux.json' });
+				var vm = await Forge.create({ system: '/systems/efi-shell.json' });
 				vm.on('boot', function () { status.textContent = 'Machine booted'; });
 				vm.on('error', function (event) { status.textContent = 'VM error: ' + event.message; });
 				vm.display.mount(document.getElementById('screen'));
 				await vm.start();
-				status.textContent = 'QEMU started — guest VGA framebuffer above.';
+				status.textContent = 'QEMU started — OVMF EFI Shell framebuffer above.';
 				window.demoVm = vm;
 			} catch (error) {
 				status.textContent = 'failed: ' + error.message;

@@ -32,8 +32,8 @@
 	<h1>Forge SDK example</h1>
 	<p class="tagline">Launch machine on your page for free.</p>
 	<p class="note">
-		This page loads the canonical static SDK from <code>/forge.js</code> and the Linux
-		system from <code>/systems/linux.json</code>. No backend is involved; QEMU runs
+		This page loads the canonical static SDK from <code>/forge.js</code> and boots
+		OVMF from <code>/systems/efi-shell.json</code>. No backend is involved; QEMU runs
 		locally in your browser. The guest VGA framebuffer is rendered into a real
 		<code>&lt;canvas&gt;</code>. Use <a href="./classic.html">the classic-script example</a>
 		if your page cannot use <code>type="module"</code>.
@@ -50,7 +50,7 @@
 
 	<p id="error" role="alert"></p>
 	<div id="screen-wrap"><canvas id="screen" width="1024" height="768"></canvas></div>
-	<p class="note">Guest VGA framebuffer. Click the canvas to give it keyboard/mouse focus. Serial output is available as events.</p>
+	<p class="note">OVMF UEFI Shell on the guest VGA framebuffer. Click the canvas to give it keyboard/mouse focus. Serial output is available as events.</p>
 	<pre id="events">Events will appear here…</pre>
 	<p class="note" id="caps"></p>
 
@@ -92,7 +92,7 @@
 		}
 
 		try {
-			const vm = await Forge.create({ system: '/systems/linux.json' });
+			const vm = await Forge.create({ system: '/systems/efi-shell.json' });
 			// Handy for experimenting from DevTools.
 			window.demoVm = vm;
 

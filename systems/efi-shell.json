@@ -1,0 +1,13 @@
+{
+  "schema": "forge-system/v1",
+  "name": "efi-shell",
+  "description": "OVMF UEFI firmware booting to the built-in EFI Shell.",
+  "engine": "qemu-wasm",
+  "memory": 134217728,
+  "bootOrder": "auto",
+  "firmware": "uefi",
+  "ovmfCode": "../machine/firmware/OVMF_CODE.fd",
+  "ovmfVars": "../machine/firmware/OVMF_VARS.fd",
+  "display": { "width": 1024, "height": 768, "depth": 32 },
+  "notes": "Requires OVMF firmware files in /machine/firmware/. Boots into the UEFI Shell when no bootable media is provided."
+}
