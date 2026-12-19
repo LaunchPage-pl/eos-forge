@@ -5,7 +5,7 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT="$DIR/boot.flp"
-BIN="$(mktemp /tmp/opencode/eos-forge-boot.XXXXXX.bin)"
+BIN="$(mktemp /tmp/eos-forge-boot.XXXXXX.bin)"
 trap 'rm -f "$BIN"' EXIT
 
 if ! command -v nasm >/dev/null 2>&1; then
