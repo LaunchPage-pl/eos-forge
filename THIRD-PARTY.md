@@ -33,7 +33,12 @@ receive the corresponding source, as required by GPLv2 section 3:
    that QEMU source from <https://github.com/qemu/qemu> as well.
 3. Reproduce the binaries with `scripts/fetch-qemu-assets.sh` (Docker +
    network). The script documents the exact configure flags and Docker image
-   used for the x86_64 Emscripten build.
+   used for the x86_64 Emscripten build. It also applies small patches to
+   `ui/sdl2.c` (software renderer and nonzero SDL window sizes), `ui/console.c`
+   (export an RGBA framebuffer that the SDK blits from JavaScript on animation
+   frames) and Emscripten's `library_html5.js` (resolve SDL2's `#canvas`
+   target to `Module.canvas`) for the canvas backend; the complete patched
+   sources are generated in that script.
 4. Upstream copyright and license notices must be preserved in the
    distribution. Do not strip headers from `qemu.js`, `qemu.worker.js` or
    firmware ROMs.
@@ -69,6 +74,11 @@ relabel QEMU artifacts as GPLv3.
 - [xterm-pty](https://github.com/mame/xterm-pty) — MIT License. The upstream
   QEMU WASM build uses its Emscripten PTY library. Forge supplies a minimal
   host-side PTY shim; no xterm-pty code is copied into this repository.
+- [SDL2](https://www.libsdl.org/) — zlib License. Emscripten's SDL2 port is
+  linked into the QEMU WASM build when `QEMU_WASM_SDL=1` (the default) to
+  provide the real `<canvas>` framebuffer and guest input. It is compiled from
+  the port fetched by Emscripten, not copied into this repository; upstream
+  copyright and license notices remain in that source.
 
 ## 3. Firmware and generated guest assets
 

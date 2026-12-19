@@ -62,7 +62,13 @@ deployment cannot boot a guest; run `npm run qemu-assets` and rebuild.
    `Cross-Origin-Embedder-Policy: require-corp`. Forge's static host config
    includes these headers for its own docs, but the *embedding site* must set
    them on its own pages. Without them QEMU will fail to instantiate.
-5. **No rewrite rules.** Keep `/forge.js`, `/machine/`, `/systems/` and
+5. **Canvas display.** Provide a `<canvas>` in the embedding page and call
+   `vm.display.mount(canvas)` before `vm.start()`. QEMU's SDL2 backend renders
+   the real VGA framebuffer into that canvas and receives keyboard/mouse focus
+   from it. Passing a non-canvas element keeps the text-only serial console.
+   The published `machine/qemu.wasm` is built with `QEMU_WASM_SDL=1`; a local
+   `QEMU_WASM_SDL=0` build is headless and cannot render a canvas.
+6. **No rewrite rules.** Keep `/forge.js`, `/machine/`, `/systems/` and
    `/docs/` at the root. Do not add authentication to static assets.
 
 Local preview with the correct headers:

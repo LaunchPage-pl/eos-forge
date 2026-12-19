@@ -39,6 +39,8 @@ Quick SDK use (recommended ES module; also sets `window.Forge`):
 <script type="module">
   import Forge from "https://forge.launchpage.pl/forge.js";
   const vm = await Forge.create({ system: "/systems/linux.json" });
+  // Mount a <canvas> before start() for the real VGA framebuffer.
+  vm.display.mount(document.querySelector("#screen"));
   await vm.start();
 </script>
 ```

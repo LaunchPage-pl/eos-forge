@@ -5,7 +5,7 @@ API:
 
 | Page | Loader | Shows |
 | --- | --- | --- |
-| `index.html` | `import Forge from '/forge.js'` (ES module) | `Forge.create`, lifecycle controls, events, `display.mount`, filesystem capability limits |
+| `index.html` | `import Forge from '/forge.js'` (ES module) | `Forge.create`, lifecycle controls, events, real canvas framebuffer via `display.mount`, filesystem capability limits |
 | `classic.html` | `<script src="/forge.global.js">` → `window.Forge` | The same SDK from a classic script without `type="module"` |
 
 Both use the canonical absolute paths `/forge.js`, `/forge.global.js` and
@@ -33,6 +33,8 @@ other HTTPS origin:
   const vm = await Forge.create({
     system: "https://forge.launchpage.pl/systems/linux.json"
   });
+  // Mount a <canvas> before start() for the real VGA framebuffer.
+  vm.display.mount(document.querySelector("#screen"));
   await vm.start();
 </script>
 ```

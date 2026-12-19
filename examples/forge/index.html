@@ -16,11 +16,11 @@
 	button:hover:not(:disabled) { border-color:var(--accent); }
 	button:disabled { opacity:.45; cursor:not-allowed; }
 	#state { color:var(--muted); margin-left:auto; }
-	#console {
-		background:#000; color:#d0d0d0; border:1px solid var(--line); border-radius:6px;
-		padding:1rem; min-height:18rem; max-height:55vh; overflow:auto;
-		font:14px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:pre-wrap;
+	#screen-wrap {
+		background:#000; border:1px solid var(--line); border-radius:6px;
+		min-height:18rem; max-height:55vh; overflow:auto; display:flex; justify-content:center;
 	}
+	#screen { display:block; max-width:100%; height:auto; image-rendering:pixelated; }
 	#events { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:.75rem; min-height:4rem; max-height:12rem; overflow:auto; font-size:.85rem; white-space:pre-wrap; }
 	#error { color:#fca5a5; white-space:pre-wrap; }
 	.note { color:var(--muted); font-size:.85rem; margin:.6rem 0 1rem; }
@@ -34,7 +34,8 @@
 	<p class="note">
 		This page loads the canonical static SDK from <code>/forge.js</code> and the Linux
 		system from <code>/systems/linux.json</code>. No backend is involved; QEMU runs
-		locally in your browser. Use <a href="./classic.html">the classic-script example</a>
+		locally in your browser. The guest VGA framebuffer is rendered into a real
+		<code>&lt;canvas&gt;</code>. Use <a href="./classic.html">the classic-script example</a>
 		if your page cannot use <code>type="module"</code>.
 	</p>
 
@@ -48,8 +49,8 @@
 	</div>
 
 	<p id="error" role="alert"></p>
-	<div id="console"></div>
-	<p class="note">Guest serial output (the QEMU WASM build is headless — there is no framebuffer).</p>
+	<div id="screen-wrap"><canvas id="screen" width="1024" height="768"></canvas></div>
+	<p class="note">Guest VGA framebuffer. Click the canvas to give it keyboard/mouse focus. Serial output is available as events.</p>
 	<pre id="events">Events will appear here…</pre>
 	<p class="note" id="caps"></p>
 
@@ -98,7 +99,7 @@
 			vm.on('*', logEvent);
 			vm.on('error', (event) => showError('VM error', new Error(event.message)));
 			vm.on('state', (event) => setState(vm.state()));
-			vm.display.mount(byId('console'));
+			vm.display.mount(byId('screen'));
 			setState(vm.state());
 
 			byId('caps').textContent =

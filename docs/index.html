@@ -77,7 +77,7 @@
 &lt;/script&gt;</code></pre>
 	<div class="note warn"><strong>Which file?</strong> A single JavaScript file cannot be both a classic <code>&lt;script&gt;</code> (which rejects <code>export</code> syntax) and a native ES module with a default export. <code>/forge.js</code> is the canonical ES module and also sets <code>window.Forge</code>. Use <code>/forge.global.js</code> only for classic scripts. Both are generated from the same source; <code>/forge.esm.js</code> is a compatibility alias of <code>/forge.js</code>.</div>
 	<p>No npm install is required. Runtime assets are always loaded from the SDK origin's <code>/machine/</code> directory; a system JSON file cannot change their URLs or inject JavaScript.</p>
-	<p>Working demos are published at <code>/examples/forge/</code>: <code>index.html</code> uses the ES module entry point and <code>classic.html</code> uses the classic-script entry point. Both call <code>Forge.create()</code>, mount the serial console and show the lifecycle controls.</p>
+	<p>Working demos are published at <code>/examples/forge/</code>: <code>index.html</code> uses the ES module entry point and <code>classic.html</code> uses the classic-script entry point. Both call <code>Forge.create()</code>, mount a real canvas framebuffer and show the lifecycle controls.</p>
 </section>
 
 <section id="create">
@@ -131,13 +131,16 @@ vm.off("ready", onlyOnce);</code></pre>
 
 <section id="display">
 	<h2>7. VM display and input</h2>
-	<pre><code>const container = document.querySelector("#console");
-vm.display.mount(container);  // renders the guest serial console into a &lt;pre&gt;
+	<pre><code>const canvas = document.querySelector("#screen");
+vm.display.mount(canvas);     // real VGA framebuffer, rendered into &lt;canvas&gt;
+await vm.start();
 
-vm.display.capabilities;      // { framebuffer:false, serialConsole:true,
-                              //   keyboard:false, mouse:false }</code></pre>
-	<p>The bundled QEMU WebAssembly build runs headless (<code>-nographic</code>). There is <strong>no framebuffer, canvas, VGA output or graphical input</strong> in version 1. <code>display.mount()</code> is a real serial-console view, not a fake canvas: it appends a <code>&lt;pre&gt;</code> to the element you pass and writes guest COM1 output into it. Call <code>display.unmount()</code> to detach.</p>
-	<p>Keyboard scancode and mouse forwarding are not implemented by the upstream headless build, so no input API is exposed. Do not expect GUI operating systems to be usable through this SDK yet.</p>
+// Or, for a text-only guest console:
+vm.display.mount(document.querySelector("#terminal"));
+vm.display.capabilities;      // { framebuffer:true, serialConsole:true,
+                              //   keyboard:true, mouse:true }</code></pre>
+	<p>When you pass a <code>&lt;canvas&gt;</code>, Forge boots QEMU with its SDL2 VGA backend and Emscripten renders actual guest framebuffer pixels into that canvas. This must be done <strong>before</strong> <code>vm.start()</code>, because the display backend is fixed when the engine initialises. Click the canvas to give it keyboard focus; SDL forwards keyboard and mouse events to the guest.</p>
+	<p>Passing any other element keeps the real serial-console view: Forge appends a <code>&lt;pre&gt;</code> and writes guest COM1 output into it. This is not a fake framebuffer. Call <code>display.unmount()</code> to detach the SDK from either view.</p>
 </section>
 
 <section id="filesystem">
@@ -186,7 +189,7 @@ const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
 Cross-Origin-Embedder-Policy: require-corp</code></pre>
 	<p>Firefox and Safari are not verified in v1; pthread/WebAssembly support and cross-origin isolation requirements differ between them. Test on your target browsers before shipping.</p>
 	<ul>
-		<li>x86_64 guests only; headless serial console, no framebuffer or GUI input.</li>
+		<li>x86_64 guests only; canvas framebuffer with SDL2 keyboard/mouse, or a text-only serial console. No UEFI/OVMF, networking or 9p guest filesystem bridge.</li>
 		<li>No networking, audio, VirtIO GPU, save/restore or generic guest filesystem access.</li>
 		<li>UEFI/OVMF is not implemented in the current QEMU adapter; only BIOS boot is accepted.</li>
 		<li>Maximum 8 machines per core instance; events are bounded (128 queued messages).</li>
