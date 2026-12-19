@@ -92,6 +92,12 @@ test('public /systems files validate against the shared schema', async () => {
 	}
 });
 
+test('reference Linux guest also writes to the VGA console', async () => {
+	const config = JSON.parse(await fs.readFile(path.join(DIST, 'systems/linux.json'), 'utf8'));
+	assert.match(config.cmdline, /(?:^|\s)console=tty0(?:\s|$)/);
+	assert.match(config.cmdline, /console=ttyS0/);
+});
+
 test('Forge.create rejects template systems with a clear error', async () => {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-test-'));
 	const config = {
@@ -205,7 +211,8 @@ test('example pages use the public SDK, not the internal host API', async () => 
 	const esmExample = await fs.readFile(path.join(DIST, 'examples/forge/index.html'), 'utf8');
 	assert.match(esmExample, /import Forge from '\/forge\.js'/);
 	assert.match(esmExample, /Forge\.create\(\{ system: '\/systems\/linux\.json' \}\)/);
-	assert.match(esmExample, /vm\.display\.mount\(/);
+	assert.match(esmExample, /<canvas id="screen" width="1024" height="768"><\/canvas>/);
+	assert.match(esmExample, /vm\.display\.mount\(byId\('screen'\)\)/);
 	assert.match(esmExample, /vm\.on\('/);
 	assert.match(esmExample, /vm\.fs\.getFile\(/);
 	assert.doesNotMatch(esmExample, /eos\.js|build\/eos-forge/);
@@ -214,6 +221,8 @@ test('example pages use the public SDK, not the internal host API', async () => 
 	assert.match(classicExample, /<script src="\/forge\.global\.js"><\/script>/);
 	assert.match(classicExample, /Forge\.create\(/);
 	assert.match(classicExample, /await vm\.start\(/);
+	assert.match(classicExample, /<canvas id="screen" width="1024" height="768"><\/canvas>/);
+	assert.match(classicExample, /vm\.display\.mount\(document\.getElementById\('screen'\)\)/);
 	assert.doesNotMatch(classicExample, /eos\.js|build\/eos-forge/);
 });
 
@@ -232,6 +241,68 @@ test('QEMU module config gives pthread workers an absolute main module URL', asy
 	assert.equal(config.locateFile('qemu-system-x86_64.wasm'), 'https://forge.example/machine/qemu.wasm');
 	assert.equal(config.locateFile('qemu-system-x86_64.worker.js'), 'https://forge.example/machine/qemu.worker.js');
 	assert.equal(machine.ready, true);
+});
+
+test('QEMU module config uses SDL framebuffer args when a canvas is mounted', async () => {
+	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
+	const canvas = { tagName: 'CANVAS' };
+	const machine = new QemuMachine({
+		qemuJsUrl: jsUrl,
+		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+		qemuWorkerUrl: 'https://forge.example/machine/qemu.worker.js',
+		display_backend: 'sdl',
+		screen: { container: { tagName: 'DIV', querySelector: () => canvas } },
+	});
+	await machine.init();
+
+	const config = capturedConfig();
+	assert.equal(config.canvas, canvas);
+	assert.ok(config.arguments.includes('-display'));
+	assert.ok(config.arguments.includes('sdl'));
+	assert.ok(config.arguments.includes('-vga'));
+	assert.ok(config.arguments.includes('std'));
+	assert.ok(config.arguments.includes('-serial'));
+	assert.ok(config.arguments.includes('stdio'));
+	assert.ok(config.arguments.includes('-monitor'));
+	assert.ok(config.arguments.includes('none'));
+	assert.ok(!config.arguments.includes('-nographic'));
+});
+
+test('QEMU asset build script enables SDL and exports a guest framebuffer', async () => {
+	const script = await fs.readFile(path.join(ROOT, 'scripts/fetch-qemu-assets.sh'), 'utf8');
+	assert.match(script, /QEMU_WASM_SDL:-1/);
+	assert.match(script, /--enable-sdl/);
+	assert.match(script, /SDL_RENDERER_SOFTWARE/);
+	assert.match(script, /width <= 0/);
+	assert.match(script, /height <= 0/);
+	assert.match(script, /Module\['canvas'\]/);
+	assert.match(script, /target === '#canvas'/);
+	assert.match(script, /forgen_get_framebuffer/);
+	assert.match(script, /forgen_capture_framebuffer/);
+	assert.match(script, /EMSCRIPTEN_KEEPALIVE/);
+	assert.doesNotMatch(script, /forge_sdl_refresh/);
+	assert.doesNotMatch(script, /forge_refresh_ticks/);
+	assert.doesNotMatch(script, /Emscripten unwinds/);
+	assert.doesNotMatch(script, /100 \* SCALE_MS/);
+	assert.doesNotMatch(script, /MAIN_THREAD_EM_ASM/);
+	assert.doesNotMatch(script, /forgeRefreshListener/);
+	assert.doesNotMatch(script, /establishStackSpace/);
+	assert.doesNotMatch(script, /stackSave,stackRestore/);
+	assert.doesNotMatch(script, /-sEXPORTED_FUNCTIONS=_main,_forge_sdl_refresh/);
+});
+
+test('QEMU adapter blits the exported framebuffer on animation frames', async () => {
+	const source = await fs.readFile(path.join(ROOT, 'js', 'qemu-wasm-module.js'), 'utf8');
+	assert.match(source, /_forgen_capture_framebuffer/);
+	assert.match(source, /_forgen_get_framebuffer/);
+	assert.match(source, /requestAnimationFrame/);
+	assert.match(source, /createImageData/);
+	assert.match(source, /putImageData/);
+	assert.doesNotMatch(source, /_forge_sdl_refresh/);
+	assert.doesNotMatch(source, /runningWorkers/);
+	assert.doesNotMatch(source, /forgeRefresh/);
+	assert.doesNotMatch(source, /setInterval\(/);
+	assert.doesNotMatch(source, /clearInterval\(/);
 });
 
 test('distributed notice keeps the full QEMU GPLv2/source notice', async () => {

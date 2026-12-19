@@ -345,7 +345,9 @@ function createForge(entryUrl) {
 			boot_order: system.bootOrder,
 			firmware: 'bios',
 			devices: { keyboard: false, mouse: false },
-			display: system.display,
+			// The SDK owns the display backend. System JSON may only choose the
+			// geometry; it cannot inject an engine module or executable URL.
+			display: { ...system.display, backend: 'sdl' },
 			media: system.media.map((entry) => ({
 				type: entry.type, url: resolve(entry.url), async: entry.async,
 			})),
@@ -413,6 +415,7 @@ function createForge(entryUrl) {
 			this._started = false;
 			this._listeners = new Map();
 			this._displayTarget = null;
+			this._displayCanvas = null;
 			this._displayUnsubscribe = null;
 			this._displayText = '';
 			this._displayFlush = null;
@@ -449,10 +452,10 @@ function createForge(entryUrl) {
 
 			this.display = Object.freeze({
 				capabilities: Object.freeze({
-					framebuffer: false,
+					framebuffer: true,
 					serialConsole: true,
-					keyboard: false,
-					mouse: false,
+					keyboard: true,
+					mouse: true,
 				}),
 				mount: (element) => this._mountDisplay(element),
 				unmount: () => this._unmountDisplay(),
@@ -470,6 +473,25 @@ function createForge(entryUrl) {
 				throw new ForgeConfigError('vm.display.mount expects a DOM element');
 			}
 			this._unmountDisplay();
+			const isCanvas = String(element.tagName).toLowerCase() === 'canvas';
+			if (isCanvas) {
+				// QEMU's display arguments are fixed when the engine initialises.
+				// Mounting a canvas later would silently keep the headless build.
+				if (this._started) {
+					throw new ForgeConfigError('vm.display.mount(canvas) must be called before vm.start()');
+				}
+				this._displayTarget = element;
+				this._displayCanvas = element;
+				// The C3 host wraps the canvas and exposes it to the QEMU adapter
+				// as `screen.container`; SDL2 then renders into this canvas.
+				void Promise.resolve(this._raw.mount('display', element)).catch((error) => {
+					this.emit('warning', `display attach failed: ${error.message}`);
+				});
+				return this;
+			}
+
+			// A non-canvas element keeps the real serial-console view. No fake
+			// framebuffer is painted into a <pre>.
 			const isPre = String(element.tagName).toLowerCase() === 'pre';
 			const target = isPre ? element : document.createElement('pre');
 			if (!isPre) {
@@ -494,8 +516,6 @@ function createForge(entryUrl) {
 					? requestAnimationFrame(flush)
 					: (queueMicrotask(flush), true);
 			});
-			// The C3 core records the mounted display; the QEMU adapter keeps it
-			// as metadata because the upstream build is headless (-nographic).
 			void Promise.resolve(this._raw.mount('display')).catch((error) => {
 				this.emit('warning', `display attach failed: ${error.message}`);
 			});
@@ -510,6 +530,7 @@ function createForge(entryUrl) {
 			}
 			this._displayFlush = null;
 			this._displayTarget = null;
+			this._displayCanvas = null;
 			return this;
 		}
 

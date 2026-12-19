@@ -34,6 +34,7 @@ async function makeEmulatorOptions(state) {
 		boot_order: BOOT_ORDERS[config.boot_order] || config.boot_order || 'auto',
 		disable_keyboard: config.keyboard === false,
 		disable_mouse: config.mouse === false,
+		display_backend: config.display?.backend || 'none',
 		autostart: false,
 	};
 	if (state.screen) options.screen = { container: state.screen };

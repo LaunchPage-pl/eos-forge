@@ -3,13 +3,17 @@
 // Artifacts (.wasm, .js, worker.js) are produced by scripts/fetch-qemu-assets.sh
 // and placed in vendor/qemu_wasm/ (not committed).
 //
-// The upstream build is headless (-nographic). Guest assets are fetched by the
-// host and written into the Emscripten filesystem before QEMU's main() runs,
-// so no file_packager/data bundle is needed.
+// Guest assets are fetched by the host and written into the Emscripten
+// filesystem before QEMU's main() runs, so no file_packager/data bundle is
+// needed.
 //
-// -nographic routes the guest serial console through the Emscripten TTY, which
-// the upstream build connects to the xterm-pty library via Module.pty. We supply
-// a minimal PTY shim that forwards writes as serial events; no xterm needed.
+// Two display modes share the serial bridge:
+//   - With a mounted <canvas> the SDL build uses `-display sdl -vga std` and
+//     Emscripten renders real guest pixels into Module.canvas.
+//   - Without one, `-nographic` routes the serial console through the
+//     Emscripten TTY, which the upstream build connects to xterm-pty via
+//     Module.pty. We supply a minimal PTY shim that forwards writes as serial
+//     events; no xterm needed.
 
 const PACK_DIR = '/pack';
 const DEFAULT_ASSET_TIMEOUT_MS = 30_000;
@@ -135,20 +139,41 @@ export default class QemuMachine {
 		};
 	}
 
+	// Emscripten's SDL2 port renders into Module.canvas. The C3 host wraps a
+	// mounted <canvas> in a container and passes it here as `screen.container`.
+	_canvasFromScreen() {
+		const container = this.options.screen?.container;
+		if (!container || typeof container !== 'object') return null;
+		if (String(container.tagName).toLowerCase() === 'canvas') return container;
+		if (typeof container.querySelector === 'function') return container.querySelector('canvas');
+		return null;
+	}
+
 	// Resolve every guest asset into the virtual /pack directory and build
 	// the QEMU argv that references those virtual paths.
 	async _prepareAssets() {
 		const o = this.options;
 		const files = [];
 		const args = [];
+		const canvas = this._canvasFromScreen();
+		const useSdl = Boolean(canvas) && o.display_backend === 'sdl';
 
 		const memMb = Math.max(16, Math.floor((o.memory_size || (128 * 1024 * 1024)) / (1024 * 1024)));
 		args.push('-m', `${memMb}M`);
 		args.push('-accel', 'tcg,tb-size=500');
 		args.push('-nic', 'none');
-		// -nographic already redirects the serial console to stdio. Passing
-		// -serial stdio as well makes QEMU abort with a duplicate chardev.
-		args.push('-nographic');
+		if (useSdl) {
+			// Real VGA framebuffer: QEMU's SDL2 UI draws into Module.canvas and
+			// forwards keyboard/mouse events from that canvas to the guest.
+			args.push('-display', 'sdl');
+			args.push('-vga', 'std');
+			args.push('-serial', 'stdio');
+			args.push('-monitor', 'none');
+		} else {
+			// Headless mode: -nographic already redirects the serial console to
+			// stdio. Passing -serial stdio as well duplicates the chardev.
+			args.push('-nographic');
+		}
 
 		if (o.bios?.url) {
 			await this._fetch(o.bios.url, joinPath(PACK_DIR, 'bios-256k.bin'), files, {
@@ -241,6 +266,7 @@ export default class QemuMachine {
 		}
 
 		const { files, args } = await this._prepareAssets();
+		const canvas = this._canvasFromScreen();
 		const emitBytes = (text) => {
 			if (typeof text !== 'string') text = String(text);
 			for (let i = 0; i < text.length; i++) {
@@ -249,6 +275,10 @@ export default class QemuMachine {
 		};
 		const moduleConfig = {
 			arguments: args,
+			// SDL2 creates/uses this canvas as the real guest display. Without
+			// it Emscripten would attach a canvas to document.body, outside
+			// the SDK's mounted container.
+			...(canvas ? { canvas } : {}),
 			// Emscripten's pthread workers re-import the main module. The
 			// upstream worker falls back to `import('./qemu-system-x86_64')`
 			// (extensionless) when this is unset, which 404s on static hosts.
@@ -284,11 +314,54 @@ export default class QemuMachine {
 		this._emit('emulator-loaded');
 	}
 
+	// The SDL build writes guest pixels into an exported RGBA buffer in WASM
+	// memory. Call into WASM only from the browser's animation frame (never
+	// from QEMU's pthread), then paint that buffer into the mounted canvas.
+	_startFramebufferLoop() {
+		const canvas = this._canvasFromScreen();
+		const Module = this.module;
+		if (!canvas || typeof Module?._forgen_get_framebuffer !== 'function') return;
+		if (typeof requestAnimationFrame !== 'function') return;
+		const tick = () => {
+			if (!this._running) return;
+			try {
+				// Capture from the browser's main thread; QEMU's own pthread
+				// never calls into JS, which avoids Asyncify deadlocks.
+				const addr = typeof Module._forgen_capture_framebuffer === 'function'
+					? Module._forgen_capture_framebuffer()
+					: Module._forgen_get_framebuffer();
+				if (addr) {
+					const u32 = Module.HEAPU32;
+					const u8 = Module.HEAPU8;
+					const base = addr >>> 2;
+					const magic = u32[base];
+					const width = u32[base + 1];
+					const height = u32[base + 2];
+					const ptr = u32[base + 3];
+					if (magic === 0x464f5247 && width > 0 && height > 0 &&
+					    width <= 4096 && height <= 4096 && ptr > 0) {
+						if (canvas.width !== width) canvas.width = width;
+						if (canvas.height !== height) canvas.height = height;
+						const ctx = canvas.getContext('2d');
+						if (ctx) {
+							const img = ctx.createImageData(width, height);
+							img.data.set(u8.subarray(ptr, ptr + width * height * 4));
+							ctx.putImageData(img, 0, 0);
+						}
+					}
+				}
+			} catch (_) { /* keep the frame loop alive */ }
+			requestAnimationFrame(tick);
+		};
+		requestAnimationFrame(tick);
+	}
+
 	async run() {
 		if (!this.ready) await this.init();
 		if (this._running) return this.module;
 		this._running = true;
 		this._emit('emulator-started');
+		this._startFramebufferLoop();
 		return this.module;
 	}
 
