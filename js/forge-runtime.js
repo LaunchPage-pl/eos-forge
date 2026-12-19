@@ -364,8 +364,10 @@ function createForge(entryUrl) {
 		};
 		if (system.firmware !== 'uefi') {
 			config.bios = new URL('pc-bios/bios-256k.bin', machine).href;
-			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
 		}
+		// VGA BIOS is needed by stdvga. For UEFI we load it as an option ROM
+		// (no SeaBIOS system BIOS).
+		config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
 		if (system.ovmfCode) config.ovmf_code = resolve(system.ovmfCode);
 		if (system.ovmfVars) config.ovmf_vars = resolve(system.ovmfVars);
 		if (system.kernel) config.kernel = resolve(system.kernel);

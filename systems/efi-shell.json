@@ -3,7 +3,7 @@
   "name": "efi-shell",
   "description": "OVMF UEFI firmware booting to the built-in EFI Shell.",
   "engine": "qemu-wasm",
-  "memory": 134217728,
+  "memory": 67108864,
   "bootOrder": "auto",
   "firmware": "uefi",
   "ovmfCode": "../machine/firmware/OVMF_CODE.fd",

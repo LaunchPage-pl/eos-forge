@@ -197,22 +197,20 @@ export default class QemuMachine {
 			await this._fetch(o.bios.url, joinPath(PACK_DIR, 'bios-256k.bin'), files, {
 				maxBytes: ASSET_LIMITS.firmware,
 			});
-			// SeaBIOS needs these optional ROMs from the same pc-bios directory.
-			// In particular linuxboot_dma.bin is required for -kernel handoff;
-			// without it SeaBIOS falls back to booting from the disk image.
-			const biosDir = o.bios.url.replace(/[^/]+$/, '');
-			for (const rom of ['kvmvapic.bin', 'linuxboot_dma.bin', 'efi-e1000.rom']) {
-				await this._fetch(`${biosDir}${rom}`, joinPath(PACK_DIR, rom), files, {
-					optional: true, maxBytes: ASSET_LIMITS.firmware,
-				});
-			}
 		}
 		if (o.vga_bios?.url) {
 			await this._fetch(o.vga_bios.url, joinPath(PACK_DIR, 'vgabios-stdvga.bin'), files, {
 				maxBytes: ASSET_LIMITS.firmware,
 			});
 		}
-		if (o.bios?.url || o.vga_bios?.url) {
+		const romBase = o.bios?.url || o.vga_bios?.url;
+		if (romBase) {
+			const biosDir = romBase.replace(/[^/]+$/, '');
+			for (const rom of ['kvmvapic.bin', 'linuxboot_dma.bin', 'efi-e1000.rom']) {
+				await this._fetch(`${biosDir}${rom}`, joinPath(PACK_DIR, rom), files, {
+					optional: true, maxBytes: ASSET_LIMITS.firmware,
+				});
+			}
 			args.push('-L', `${PACK_DIR}/`);
 		}
 
