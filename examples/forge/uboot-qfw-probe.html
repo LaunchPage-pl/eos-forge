@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>U-Boot qfw EFI Shell probe</title></head>
+<body>
+<button id="start">Start</button>
+<pre id="out">ready</pre>
+<script type="module">
+  // Versioned asset URLs keep a fresh tab off any stale cached module.
+  import Forge from '/forge.js?v=12';
+  const version = '12';
+  const out = document.getElementById('out');
+  const chars = [];
+  const system = new URLSearchParams(location.search).get('system') || `/systems/efi-shell-uboot-qfw-probe.json?v=${version}`;
+  const qemuModule = `/machine/qemu-wasm-module.js?v=${version}`;
+  const vm = await Forge.create({ system, qemuModule });
+  window.__vm = vm;
+  window.__chars = chars;
+  window.__build = { version, forge: `/forge.js?v=${version}`, system, qemuModule };
+  window.__diag = () => ({
+    ...window.__build,
+    state: vm.state(),
+    ...(typeof vm._raw._debugState === 'function' ? vm._raw._debugState() : {}),
+    sendTextHasInputQueue: String(vm._raw.sendText).includes('inputQueue'),
+    sendTextSource: String(vm._raw.sendText),
+  });
+  vm.on('serial', (e) => { chars.push(String(e.message)); });
+  vm.on('error', (e) => { chars.push('\n[error] ' + e.message + '\n'); });
+  vm.on('state', (e) => { chars.push('\n[state] ' + e.message + '\n'); });
+  window.__snap = () => ({
+    system,
+    serial: chars.join(''),
+    length: chars.length,
+    state: vm.state(),
+  });
+  // Serial-only diagnostic helper: pace one byte at a time to the guest.
+  // A literal backslash-r (from double-escaped test harness strings) is
+  // accepted as Enter too, so automation cannot accidentally type "ver\\r".
+  const normalizeInput = (text) => String(text)
+    .replace(/\\r/g, '\r')
+    .replace(/\\n/g, '\r')
+    .replace(/\r\n?/g, '\r')
+    .replace(/\n/g, '\r');
+  window.__send = async (text, delayMs = 100) => {
+    const bytes = new TextEncoder().encode(normalizeInput(text));
+    for (const b of bytes) {
+      vm._raw.sendText(Uint8Array.from([b]));
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  };
+  // Send one shell command and press Enter without escape ambiguity.
+  window.__sendLine = (command, delayMs = 100) => window.__send(String(command) + '\r', delayMs);
+  document.getElementById('start').addEventListener('click', async () => {
+    chars.length = 0;
+    out.textContent = 'starting';
+    await vm.start();
+    out.textContent = 'started';
+  });
+  out.textContent = 'ready';
+</script>
+</body>
+</html>

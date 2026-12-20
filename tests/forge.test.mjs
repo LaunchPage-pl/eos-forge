@@ -86,7 +86,7 @@ test('validateSystem rejects unsafe resource URLs and bad memory', async () => {
 
 test('public /systems files validate against the shared schema', async () => {
 	const base = new URL('https://forge.launchpage.pl/systems/');
-	for (const name of ['linux.json', 'freebsd.json', 'windows.json']) {
+	for (const name of ['linux.json', 'freebsd.json', 'windows.json', 'efi-shell-uboot-qfw-probe.json']) {
 		const config = JSON.parse(await fs.readFile(path.join(DIST, 'systems', name), 'utf8'));
 		const result = Forge.validateSystem(config, { base });
 		assert.equal(result.valid, true, `${name}: ${result.errors.join('; ')}`);
@@ -200,8 +200,9 @@ test('static distribution has required public URLs', async () => {
 		'machine/eos.wasm', 'machine/eos.js', 'machine/eos-host.js',
 		'machine/qemu.wasm', 'machine/qemu.js', 'machine/qemu.worker.js',
 		'systems/linux.json', 'systems/freebsd.json', 'systems/windows.json', 'systems/efi-shell.json',
-		'systems/schema.json', 'docs/index.html', 'LICENSE.txt', 'THIRD-PARTY.md',
-		'examples/forge/index.html', 'examples/forge/classic.html',
+		'systems/efi-shell-uboot-qfw-probe.json', 'systems/schema.json', 'docs/index.html', 'LICENSE.txt', 'THIRD-PARTY.md',
+		'examples/forge/index.html', 'examples/forge/classic.html', 'examples/forge/uboot-qfw-probe.html',
+		'machine/firmware/u-boot-x86_64-qfwprobe.rom', 'machine/firmware/shellx64-bzimage.bin',
 	]) {
 		const stat = await fs.stat(path.join(DIST, file));
 		assert.ok(stat.size > 0, `${file} must be non-empty`);
@@ -554,4 +555,135 @@ test('U-Boot ROM and EFI disk artifacts have consistent provenance metadata', as
 	assert.equal(floppy.readUInt32LE(28), 0); // hidden sectors for an unpartitioned superfloppy
 	assert.equal(floppy.readUInt16LE(19), 32768); // FAT16 total sector count
 	assert.equal(floppy.readUInt32LE(32), 0);
+});
+
+test('QEMU init is single-flight and emits emulator-loaded once after ready', async () => {
+	const fixtureUrl = pathToFileURL(path.join(ROOT, 'tests', 'fixtures', 'slow-qemu-module.mjs')).href;
+	const fixture = await import(fixtureUrl);
+	const machine = new QemuMachine({
+		qemuJsUrl: fixtureUrl,
+		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+		qemuWorkerUrl: 'https://forge.example/machine/qemu.worker.js',
+	});
+	machine._prepareAssets = async () => ({ files: [], args: [] });
+	const loaded = [];
+	const serial = [];
+	machine.add_listener('emulator-loaded', () => loaded.push({ ready: machine.ready, module: machine.module }));
+	machine.add_listener('serial0-output-byte', (byte) => serial.push(byte));
+
+	const [first, second] = await Promise.all([machine.init(), machine.init()]);
+	assert.equal(fixture.slowCalls(), 1, 'concurrent init() callers must share one factory call');
+	assert.equal(first, second);
+	assert.deepEqual(first, { ok: true });
+	assert.equal(machine.ready, true);
+	assert.deepEqual(loaded, [{ ready: true, module: first }], 'emulator-loaded fires once, after ready');
+	assert.equal(fixture.slowConfig().onRuntimeInitialized, undefined);
+	fixture.slowConfig().print('serial must not go through Emscripten print');
+	assert.deepEqual(serial, [], 'Emscripten print must not duplicate PTY serial bytes');
+
+	await machine.run();
+	await machine.run();
+	assert.equal(fixture.slowCalls(), 1, 'run() must reuse the initialized module');
+	assert.deepEqual(loaded, [{ ready: true, module: first }]);
+});
+
+test('QEMU keyboard_send_text queues raw byte views without re-encoding', () => {
+	const machine = new QemuMachine({});
+	assert.equal(machine.keyboard_send_text(Uint8Array.from([0x76, 0x65, 0x72, 0x0d])), 4);
+	assert.equal(new TextDecoder().decode(machine._pty.read(16)), 'ver\r');
+
+	const encoded = new TextEncoder().encode('abé');
+	assert.equal(machine.keyboard_send_text(encoded.subarray(1)), 3);
+	assert.equal(new TextDecoder().decode(machine._pty.read(16)), 'bé');
+
+	assert.equal(machine.keyboard_send_text(new TextEncoder().encode('Z').buffer), 1);
+	assert.equal(new TextDecoder().decode(machine._pty.read(16)), 'Z');
+	assert.equal(machine._pty.readable, false);
+});
+
+test('QFW probe system boots EFI Shell from the fw_cfg kernel without block media', async () => {
+	const config = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', 'efi-shell-uboot-qfw-probe.json'), 'utf8'));
+	assert.equal(config.name, 'efi-shell-uboot-qfw-probe');
+	assert.equal(config.firmware, 'uefi');
+	assert.equal(config.uefi?.backend, 'u-boot');
+	assert.equal(config.uefi?.rom, '../machine/firmware/u-boot-x86_64-qfwprobe.rom');
+	assert.equal(config.kernel, '../machine/firmware/shellx64-bzimage.bin');
+	assert.equal(config.media, undefined);
+	assert.equal(config.template, undefined);
+	const result = Forge.validateSystem(config, { base: new URL('https://forge.launchpage.pl/systems/') });
+	assert.equal(result.valid, true, result.errors.join('; '));
+});
+
+test('QFW probe page uses the public SDK and sets no duplicate print counter', async () => {
+	const probe = await fs.readFile(path.join(DIST, 'examples/forge/uboot-qfw-probe.html'), 'utf8');
+	assert.match(probe, /import Forge from '\/forge\.js\?v=12'/);
+	assert.match(probe, /efi-shell-uboot-qfw-probe\.json/);
+	assert.match(probe, /qemu-wasm-module\.js\?v=\$\{version\}/);
+	assert.match(probe, /window\.__diag = \(\) =>/);
+	assert.match(probe, /sendTextHasInputQueue/);
+	assert.match(probe, /window\.__sendLine = /);
+	assert.match(probe, /vm\.on\('serial'/);
+	assert.match(probe, /vm\._raw\.sendText\(Uint8Array\.from/);
+	assert.doesNotMatch(probe, /eos\.js|build\/eos-forge/);
+});
+
+test('SDK propagates the qemuModule version query to host and engine assets', async () => {
+	const sdk = await fs.readFile(path.join(DIST, 'forge.js'), 'utf8');
+	assert.match(sdk, /assetQuery/);
+	assert.match(sdk, /asset\('eos-host\.js'\)/);
+	assert.match(sdk, /asset\('qemu\.wasm'\)/);
+	const eos = await fs.readFile(path.join(ROOT, 'js', 'eos.js'), 'utf8');
+	assert.match(eos, /import\(`\.\/qemu-backend\.js\$\{state\.assetQuery\}`\)/);
+});
+
+test('QFW generator pins inputs, patches the boot command and records provenance', async () => {
+	const script = await fs.readFile(path.join(ROOT, 'scripts', 'build-uboot-qfw-firmware.sh'), 'utf8');
+	assert.match(script, /qfw load/);
+	assert.match(script, /SHELL_SHA256/);
+	assert.match(script, /BASE_ROM_SHA256/);
+	assert.match(script, /u-boot-x86_64-qfwprobe\.rom/);
+	assert.match(script, /shellx64-bzimage\.bin/);
+	const syntax = spawnSync('bash', ['-n'], { input: script, encoding: 'utf8' });
+	assert.equal(syntax.status, 0, syntax.stderr);
+
+	const distScript = await fs.readFile(path.join(ROOT, 'scripts', 'build-dist.sh'), 'utf8');
+	assert.match(distScript, /build-uboot-qfw-firmware\.sh/);
+	assert.match(distScript, /uboot-qfw-probe\.html/);
+
+	const firmwareDir = path.join(ROOT, 'vendor', 'qemu_wasm', 'firmware');
+	const crypto = await import('node:crypto');
+	const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
+
+	const rom = await fs.readFile(path.join(firmwareDir, 'u-boot-x86_64-qfwprobe.rom'));
+	const romMeta = JSON.parse(await fs.readFile(path.join(firmwareDir, 'u-boot-x86_64-qfwprobe.meta.json'), 'utf8'));
+	assert.equal(romMeta.artifact, 'u-boot-x86_64-qfwprobe.rom');
+	assert.equal(romMeta.size_bytes, rom.length);
+	assert.equal(romMeta.sha256, sha256(rom));
+	assert.equal(romMeta.base_sha256, '1f63ce8fd2dab5ef4aa9b92b6ddb4638724a0ece190c53576bf2082a2e693afe');
+	assert.equal(romMeta.source_ref, 'v2024.10');
+	assert.equal(romMeta.boot_command, 'setenv stdout serial; setenv stderr serial; setenv bootargs; echo QFW_BOOT; qfw cpus; qfw load 0x1000000 0x2000000; bootefi 0x1000400:11c000');
+	assert.ok(rom.includes(Buffer.from(romMeta.boot_command, 'ascii')), 'patched boot command missing from ROM');
+	assert.ok(rom.includes(Buffer.from('stdout=serial\0', 'ascii')), 'default stdout must be serial-only');
+	assert.ok(rom.includes(Buffer.from('stderr=serial\0', 'ascii')), 'default stderr must be serial-only');
+	assert.ok(!rom.includes(Buffer.from('stdout=serial,vidconsole', 'ascii')));
+	assert.equal(romMeta.sha256, '214d8cee6120d9b1d2ad22a8d7a2d5ad9c6e5ced3014bf672b7f7975b4307af4');
+
+	const kernel = await fs.readFile(path.join(firmwareDir, 'shellx64-bzimage.bin'));
+	const kernelMeta = JSON.parse(await fs.readFile(path.join(firmwareDir, 'shellx64-bzimage.meta.json'), 'utf8'));
+	assert.equal(kernelMeta.artifact, 'shellx64-bzimage.bin');
+	assert.equal(kernelMeta.size_bytes, kernel.length);
+	assert.equal(kernelMeta.sha256, sha256(kernel));
+	assert.equal(kernelMeta.sha256, '7c38ac2aaf5868c3fc41491039f045bb16b83ec9d4738053b3bc7597ef468f28');
+	assert.equal(kernelMeta.setup_bytes, 1024);
+	assert.equal(kernelMeta.payload_sha256, '4922d9885ac92d8ab58e5da4eb8ad6cbfbe651ea9cdc03a1ba67355e5ede83b1');
+	assert.equal(kernel.length, 1024 + 1163264);
+	assert.equal(kernel.subarray(0x202, 0x206).toString('ascii'), 'HdrS');
+	assert.equal(kernel[0x1f1], 1); // setup_sects: (1 + 1) * 512 = 1024-byte setup area
+	assert.equal(kernel.readUInt16LE(0x206), 0x0200); // boot protocol 2.00
+	assert.equal(kernel[0x211], 0x01); // LOADED_HIGH
+	assert.equal(kernel[0x1fe], 0x55);
+	assert.equal(kernel[0x1ff], 0xaa);
+	const shell = await fs.readFile(path.join(firmwareDir, 'shellx64.efi'));
+	assert.equal(sha256(shell), kernelMeta.payload_sha256);
+	assert.ok(kernel.subarray(1024).equals(shell), 'payload must be the real EFI Shell');
 });

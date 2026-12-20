@@ -76,6 +76,18 @@ runnable QEMU WebAssembly engine. Run `npm run qemu-assets` in the repository
 MD
 fi
 
+# Regenerate the QFW EFI Shell artifacts when their pinned inputs are staged,
+# then copy them into dist/. The generator verifies both input hashes first.
+if [[ "$HAVE_QEMU" == "1" && -f "$QEMU_VENDOR/firmware/u-boot-x86_64.rom" && -f "$QEMU_VENDOR/firmware/shellx64.efi" ]]; then
+	echo "== QFW EFI Shell firmware =="
+	bash "$ROOT/scripts/build-uboot-qfw-firmware.sh" >/dev/null
+	cp "$QEMU_VENDOR/firmware/u-boot-x86_64-qfwprobe.rom" \
+		"$QEMU_VENDOR/firmware/u-boot-x86_64-qfwprobe.meta.json" \
+		"$QEMU_VENDOR/firmware/shellx64-bzimage.bin" \
+		"$QEMU_VENDOR/firmware/shellx64-bzimage.meta.json" \
+		"$MACHINE/firmware/"
+fi
+
 echo "== systems, docs and hosting config =="
 cp systems/*.json "$DIST/systems/"
 if [[ "$HAVE_QEMU" == "0" ]]; then
@@ -96,7 +108,7 @@ cp docs/LICENSES.md "$DIST/docs/LICENSES.md"
 
 echo "== example pages =="
 mkdir -p "$DIST/examples/forge"
-cp examples/forge/index.html examples/forge/classic.html examples/forge/README.md "$DIST/examples/forge/"
+cp examples/forge/index.html examples/forge/classic.html examples/forge/uboot-qfw-probe.html examples/forge/README.md "$DIST/examples/forge/"
 
 cp LICENSE "$DIST/LICENSE.txt"
 cp THIRD-PARTY.md "$DIST/THIRD-PARTY.md"

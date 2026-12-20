@@ -55,6 +55,7 @@ export default class QemuMachine {
 		this._listeners = new Map();
 		this._running = false;
 		this._pty = null;
+		this._initPromise = null;
 	}
 
 	add_listener(name, fn) {
@@ -330,7 +331,15 @@ export default class QemuMachine {
 	}
 
 	async init() {
-		if (this.ready) return;
+		if (this.ready) return this.module;
+		// One QEMU instance per machine: concurrent callers share the same
+		// initialization promise instead of loading a second guest.
+		if (this._initPromise) return this._initPromise;
+		this._initPromise = this._initModule().finally(() => { this._initPromise = null; });
+		return this._initPromise;
+	}
+
+	async _initModule() {
 		const jsUrl = this.options.qemuJsUrl || this.options.qemu_js_url || './qemu-system-x86_64.js';
 		const wasmUrl = this.options.qemuWasmUrl || this.options.qemu_wasm_url || jsUrl.replace(/\.js$/i, '.wasm');
 		let modFactory;
@@ -346,17 +355,11 @@ export default class QemuMachine {
 			this.ready = true;
 			this._emit('emulator-ready');
 			this._emit('emulator-loaded');
-			return;
+			return this.module;
 		}
 
 		const { files, args } = await this._prepareAssets();
 		const canvas = this._canvasFromScreen();
-		const emitBytes = (text) => {
-			if (typeof text !== 'string') text = String(text);
-			for (let i = 0; i < text.length; i++) {
-				this._emit('serial0-output-byte', text.charCodeAt(i) & 0xff);
-			}
-		};
 		const moduleConfig = {
 			arguments: args,
 			// SDL2 creates/uses this canvas as the real guest display. Without
@@ -379,15 +382,15 @@ export default class QemuMachine {
 				const base = jsUrl.replace(/[^/]+$/, '');
 				return base + name;
 			},
-			print: emitBytes,
+			print: () => {
+				// Guest serial output already arrives via the PTY shim below.
+				// Keeping Emscripten's print path silent avoids duplicating it.
+			},
 			printErr: (text) => {
 				console.error('[qemu]', text);
 			},
 			onAbort: (reason) => {
 				this._emit('error', { message: String(reason || 'qemu aborted') });
-			},
-			onRuntimeInitialized: () => {
-				this._emit('emulator-loaded');
 			},
 			preRun: [(Module) => this._installAssets(Module, files)],
 		};
@@ -396,6 +399,7 @@ export default class QemuMachine {
 		this.module = await modFactory(moduleConfig);
 		this.ready = true;
 		this._emit('emulator-loaded');
+		return this.module;
 	}
 
 	// The SDL build writes guest pixels into an exported RGBA buffer in WASM
@@ -441,7 +445,7 @@ export default class QemuMachine {
 	}
 
 	async run() {
-		if (!this.ready) await this.init();
+		await this.init();
 		if (this._running) return this.module;
 		this._running = true;
 		this._emit('emulator-started');
@@ -473,9 +477,16 @@ export default class QemuMachine {
 	}
 
 	// Send text to the guest serial console (COM1). The text is UTF-8 encoded
-	// and queued as-is; callers drive Enter with '\r'. Complexity: O(n).
+	// and queued as-is; typed arrays/ArrayBuffers are queued as raw bytes for
+	// callers that pace individual bytes. Callers drive Enter with '\r'.
+	// Complexity: O(n).
 	keyboard_send_text(text) {
 		if (text === undefined || text === null) return 0;
+		if (text instanceof Uint8Array) return this._enqueueSerialInput(Uint8Array.from(text));
+		if (ArrayBuffer.isView(text)) {
+			return this._enqueueSerialInput(new Uint8Array(text.buffer, text.byteOffset, text.byteLength));
+		}
+		if (text instanceof ArrayBuffer) return this._enqueueSerialInput(new Uint8Array(text));
 		return this._enqueueSerialInput(new TextEncoder().encode(String(text)));
 	}
 

@@ -97,7 +97,9 @@ function makeCallbacks(state) {
 					try
 					{
 						const options = await makeEmulatorOptions(state);
+						if (state.destroyed) return;
 						const qemuModuleWrapper = await import(state.qemuModuleUrl);
+						if (state.destroyed) return;
 						const QemuMachine = qemuModuleWrapper.default || qemuModuleWrapper;
 						state.emu = new QemuMachine({
 							qemuWasmUrl: state.qemuWasmPath,
@@ -105,6 +107,11 @@ function makeCallbacks(state) {
 							qemuWorkerUrl: state.qemuWorkerPath,
 							...options,
 						});
+						// Host input typed while the module was attaching waits in
+						// eos.js; hand it to the PTY before QEMU starts.
+						for (const bytes of state.inputQueue.splice(0)) {
+							state.emu.keyboard_send_text(bytes);
+						}
 						state.attachListeners(state.emu);
 						await state.emu.init();
 					}
@@ -113,13 +120,16 @@ function makeCallbacks(state) {
 						state.optionsPromise = null;
 					}
 				})().catch((error) => {
+					state.inputQueue.length = 0;
 					state.readyReject?.(error);
 				});
 			}
 			return 0;
 		},
 		start() {
-			state.startPromise = state.readyPromise.then(() => state.emu.run());
+			state.startPromise = state.readyPromise.then(() => (
+				state.emu && !state.destroyed ? state.emu.run() : undefined
+			));
 			return 0;
 		},
 		pause() {
@@ -127,7 +137,9 @@ function makeCallbacks(state) {
 			return 0;
 		},
 		resume() {
-			state.startPromise = state.readyPromise.then(() => state.emu.run());
+			state.startPromise = state.readyPromise.then(() => (
+				state.emu && !state.destroyed ? state.emu.run() : undefined
+			));
 			return 0;
 		},
 		stop() {
@@ -135,6 +147,8 @@ function makeCallbacks(state) {
 			return 0;
 		},
 		destroy() {
+			state.destroyed = true;
+			state.inputQueue.length = 0;
 			if (state.emu) void Promise.resolve(state.emu.destroy());
 			state.emu = null;
 			return 0;

@@ -19,6 +19,17 @@ const EVENT_NAMES = ['none', 'ready', 'warning', 'error', 'state', 'boot', 'disp
 const IS_NODE = typeof process !== 'undefined' && Boolean(process.versions?.node);
 const encoder = new TextEncoder();
 
+// Copy host input immediately so bytes queued during backend attach cannot be
+// mutated by the caller before the QEMU PTY accepts them.
+function inputBytes(text) {
+	if (text === undefined || text === null) return null;
+	if (text instanceof ArrayBuffer) return new Uint8Array(text.slice(0));
+	if (ArrayBuffer.isView(text)) {
+		return Uint8Array.from(new Uint8Array(text.buffer, text.byteOffset, text.byteLength));
+	}
+	return encoder.encode(String(text));
+}
+
 let nodePath;
 let nodeUrl;
 let nodeFs;
@@ -210,6 +221,13 @@ export const eos = {
 			qemuWasmPath: null,
 			qemuJsPath: null,
 			emu: null,
+			// The core reports RUNNING before the QEMU module finishes attaching.
+			// Input received in that window waits here and is flushed into the PTY.
+			inputQueue: [],
+			attaching: false,
+			assetQuery: '',
+			runPromise: null,
+			destroyed: false,
 			startPromise: null,
 			readyResolve,
 			readyReject,
@@ -275,7 +293,13 @@ export const eos = {
 				state.readyReject?.(new Error(message));
 			});
 			emulator.add_listener('serial0-output-byte', (byte) => {
-				core.emit(EVENT.SERIAL, byte, String.fromCharCode(byte));
+				// Deliver serial bytes synchronously. A boot burst can emit far
+				// more than the core event ring's 128 slots before the next poll,
+				// which would drop bytes and corrupt the transcript.
+				const msg = String.fromCharCode(byte);
+				const payload = { name: 'serial', type: EVENT.SERIAL, code: byte, msg, message: msg };
+				if (listeners.has('serial') || listeners.has('*')) deliver(payload);
+				else remember(payload);
 			});
 		};
 
@@ -322,19 +346,37 @@ export const eos = {
 			},
 			async run() {
 				if (state.started) return vm;
-				state.qemuModuleUrl = options.qemu?.module || new URL('./qemu-wasm-module.js', import.meta.url).href;
-				const { installQemuBackend } = await import('./qemu-backend.js');
-				const backend = installQemuBackend(mod, state, state.qemuModuleUrl);
-				if (mod._eos_machine_set_backend(handle, backend.id) !== 0) {
-					throw new Error('eos.run: cannot attach backend');
-				}
-				if (mod._eos_machine_start(handle) !== 0) {
-					throw new Error('eos.run: machine failed to start');
-				}
-				if (state.startPromise) await state.startPromise;
-				state.started = true;
-				pump();
-				return vm;
+				if (state.runPromise) return state.runPromise;
+				state.attaching = true;
+				state.runPromise = (async () => {
+					try {
+						state.qemuModuleUrl = options.qemu?.module || new URL('./qemu-wasm-module.js', import.meta.url).href;
+						try {
+							state.assetQuery = new URL(state.qemuModuleUrl, globalThis.location?.href).search;
+						} catch {
+							state.assetQuery = '';
+						}
+						const { installQemuBackend } = await import(`./qemu-backend.js${state.assetQuery}`);
+						const backend = installQemuBackend(mod, state, state.qemuModuleUrl);
+						if (mod._eos_machine_set_backend(handle, backend.id) !== 0) {
+							throw new Error('eos.run: cannot attach backend');
+						}
+						if (mod._eos_machine_start(handle) !== 0) {
+							throw new Error('eos.run: machine failed to start');
+						}
+						if (state.startPromise) await state.startPromise;
+						state.started = true;
+						pump();
+						return vm;
+					} catch (error) {
+						state.inputQueue.length = 0;
+						throw error;
+					} finally {
+						state.attaching = false;
+						state.runPromise = null;
+					}
+				})();
+				return state.runPromise;
 			},
 			async pause() {
 				if (mod._eos_machine_pause(handle) !== 0) throw new Error('eos.pause: invalid state');
@@ -354,6 +396,8 @@ export const eos = {
 			},
 			async destroy() {
 				destroyed = true;
+				state.destroyed = true;
+				state.inputQueue.length = 0;
 				if (pumpTimer) clearInterval(pumpTimer);
 				mod._eos_machine_destroy(handle);
 				pump();
@@ -361,9 +405,30 @@ export const eos = {
 				return vm;
 			},
 			sendText(text) {
-				if (!state.emu) throw new Error('eos.sendText: emulator is not running');
-				state.emu.keyboard_send_text(text);
-				return vm;
+				if (state.emu) {
+					state.emu.keyboard_send_text(text);
+					return vm;
+				}
+				// While the machine is starting (or running with attach still
+				// pending), keep input in order instead of failing at the caller.
+				if (state.attaching || state.started || state.runPromise) {
+					const bytes = inputBytes(text);
+					if (bytes) state.inputQueue.push(bytes);
+					return vm;
+				}
+				throw new Error('eos.sendText: emulator is not running');
+			},
+			// Diagnostic snapshot for probes; safe to call in any lifecycle state.
+			_debugState() {
+				return {
+					emulator: Boolean(state.emu),
+					attaching: state.attaching,
+					started: state.started,
+					runPending: Boolean(state.runPromise),
+					destroyed: state.destroyed,
+					queued: state.inputQueue.length,
+					machine: mod._eos_machine_state(handle),
+				};
 			},
 		};
 		vm.on = vm.event;

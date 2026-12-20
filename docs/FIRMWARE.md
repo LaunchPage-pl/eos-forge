@@ -16,6 +16,9 @@ system JSON — there is no separate runtime for BIOS and UEFI.
 | `uefi` + `uefi.backend: "u-boot"` | `u-boot-x86_64.rom` | `-bios` | Default UEFI path for EFI Shell (U-Boot EFI loader). |
 | `uefi` + `uefi.backend: "ovmf"` | `OVMF_CODE.fd` + `OVMF_VARS.fd` | `-drive if=pflash` | Reference UEFI (full compatibility, but slow in WASM/TCG). |
 
+The storage-free QFW variant uses `u-boot-x86_64-qfwprobe.rom` with the same
+`u-boot` backend and is described in section 5.
+
 The legacy `ovmfCode` / `ovmfVars` syntax remains supported as a pflash alias
 for `uefi.backend: "ovmf"` (backward compatibility; the OVMF path is unchanged).
 
@@ -256,7 +259,50 @@ confirms it.
 3. Regression tests for artifact metadata and EFI image structure are already
    added.
 
-## 5. License and distribution
+## 5. QFW path: verified EFI Shell over fw_cfg (2026-12-20)
+
+The block-device paths above remain historical. A storage-free path now boots
+the real EFI Shell in the browser: U-Boot reads the Shell from QEMU fw_cfg.
+The probe is serial-only (`-nographic`), so it does not mount a canvas.
+
+- `scripts/build-uboot-qfw-firmware.sh` verifies the stock `u-boot-x86_64.rom`
+  (`1f63ce8fd2dab5ef4aa9b92b6ddb4638724a0ece190c53576bf2082a2e693afe`) and
+  `shellx64.efi`
+  (`4922d9885ac92d8ab58e5da4eb8ad6cbfbe651ea9cdc03a1ba67355e5ede83b1`), then
+  writes `vendor/qemu_wasm/firmware/u-boot-x86_64-qfwprobe.rom`
+  (`214d8cee6120d9b1d2ad22a8d7a2d5ad9c6e5ced3014bf672b7f7975b4307af4`) and
+  `shellx64-bzimage.bin`
+  (`7c38ac2aaf5868c3fc41491039f045bb16b83ec9d4738053b3bc7597ef468f28`) with
+  adjacent `.meta.json` files.
+- The ROM patches only `CONFIG_BOOTCOMMAND` and the default serial console
+  variables. The boot command is:
+  `setenv stdout serial; setenv stderr serial; setenv bootargs; echo QFW_BOOT; qfw cpus; qfw load 0x1000000 0x2000000; bootefi 0x1000400:11c000`.
+  Clearing `bootargs` prevents the Shell from trying to run `init=/sbin/init`
+  as a command at startup.
+- `shellx64-bzimage.bin` is a fake Linux bzImage: a 1024-byte setup header
+  followed by the raw `shellx64.efi`. QEMU exposes the payload as
+  `FW_CFG_KERNEL_DATA`; `qfw load` copies it to `0x1000400`, and `bootefi`
+  starts it with explicit size `0x11c000`.
+- `systems/efi-shell-uboot-qfw-probe.json` wires that kernel and ROM with no
+  block media. `examples/forge/uboot-qfw-probe.html` is the diagnostic page.
+- Browser serial transcript captured from `vm.on('serial')` (the actual EDK2
+  prompt is `Shell>`, not `EFI Shell>`; the prompt ends with a space):
+
+```text
+Shell> ver
+UEFI Interactive Shell v2.2
+edk2-stable202608 (https://github.com/pbatard/UEFI-Shell)
+UEFI v2.100 (Das U-Boot, 0x20241000)
+Shell>
+```
+
+The same runtime changes fix two host issues: `js/qemu-wasm-module.js` now
+shares one initialization promise per machine (no duplicate QEMU instance) and
+`js/eos.js` delivers serial bytes synchronously (no dropped bytes during a boot
+burst). `npm run build:dist` regenerates the QFW artifacts when the pinned
+inputs are present and copies them into `dist/machine/firmware/`.
+
+## 6. License and distribution
 
 - Das U-Boot: **GPL-2.0+** (upstream `Licenses/`). The ROM is built from source
   and may be distributed as a separate firmware component; the distributor must

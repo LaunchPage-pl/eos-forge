@@ -11,6 +11,10 @@ API:
 Both use the canonical absolute paths `/forge.js`, `/forge.global.js` and
 `/systems/linux.json`, so they work from any page served at the site root.
 
+A third page, `uboot-qfw-probe.html`, is a serial-only diagnostic for the QFW
+EFI Shell path (`systems/efi-shell-uboot-qfw-probe.json`, no canvas). It exposes
+`window.__snap()` and `window.__send(text, delayMs)` for paced serial input.
+
 ## Run locally
 
 ```bash

@@ -452,10 +452,19 @@ function createForge(entryUrl) {
 	// QEMU adapter; only the asset locations are forced to /machine/.
 	async function createQemuEngine(system, context) {
 		const machine = new URL('./machine/', context.base).href;
-		const hostUrl = new URL('eos-host.js', machine).href;
-		const engineUrl = hostPath(new URL('eos.wasm', machine));
-		const glueUrl = hostPath(new URL(IS_NODE ? 'eos.cjs' : 'eos.js', machine));
 		const qemuModuleUrl = context.options.qemuModule || new URL('qemu-wasm-module.js', machine).href;
+		// A cache-busting query on the web SDK module also versions the host and
+		// engine assets, so a hard refresh cannot mix code from two builds.
+		let assetQuery = '';
+		try {
+			assetQuery = new URL(qemuModuleUrl, context.base).search;
+		} catch {
+			assetQuery = '';
+		}
+		const asset = (name) => new URL(name + assetQuery, machine).href;
+		const hostUrl = asset('eos-host.js');
+		const engineUrl = hostPath(new URL('eos.wasm' + assetQuery, machine));
+		const glueUrl = hostPath(new URL((IS_NODE ? 'eos.cjs' : 'eos.js') + assetQuery, machine));
 		const { eos } = await import(hostUrl);
 		const config = toEngineConfig(system, context);
 		return eos.load({
@@ -463,9 +472,9 @@ function createForge(entryUrl) {
 			engine: engineUrl,
 			glue: glueUrl,
 			qemu: {
-				wasm: new URL('qemu.wasm', machine).href,
-				js: new URL('qemu.js', machine).href,
-				worker: new URL('qemu.worker.js', machine).href,
+				wasm: asset('qemu.wasm'),
+				js: asset('qemu.js'),
+				worker: asset('qemu.worker.js'),
 				module: qemuModuleUrl,
 			},
 		});
