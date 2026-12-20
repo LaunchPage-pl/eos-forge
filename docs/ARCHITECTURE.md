@@ -1,47 +1,52 @@
-# Architektura EOS Forge
+# EOS Forge architecture
 
-EOS Forge jest podzielony na warstwy tak, aby rdzeń pozostał mały,
-deterministyczny i testowalny natywnie, a wszystkie zależności od środowiska
-(przeglądarka, system plików, emulator) znalazły się w hoście JS. Nad hostem
-znajduje się publiczny SDK Forge — statyczny plik JS publikowany pod
-`/forge.js`, `/forge.global.js` i `/forge.esm.js`, który izoluje aplikację od
-wewnętrznego ABI i narzuca schemat `forge-system/v1`.
+EOS Forge is split into layers so that the core stays small, deterministic and
+testable natively, while all environment dependencies (browser, filesystem,
+emulator) live in the JS host. Above the host sits the public Forge SDK — a
+static JS file published at `/forge.js`, `/forge.global.js` and `/forge.esm.js`
+that isolates the application from the internal ABI and enforces the
+`forge-system/v1` schema.
 
-QEMU WASM jest **jedynym** backendem. Nie ma selekcji backendu, nie ma
-wbudowanego emulatora i nie ma canvasa — przykład `examples/basic` jest
-bezgłowy (`-nographic`) i pokazuje wyjście szeregowe gościa w `<pre>`.
+QEMU WASM is the **only** backend. There is no backend selection, no built-in
+emulator and no canvas — the `examples/basic` example is headless (`-nographic`)
+and shows guest serial output in a `<pre>`.
 
-## Mapa warstw
+For EFI Shell, the default UEFI firmware is Das U-Boot, loaded as a ROM through
+`-bios`; OVMF pflash remains an alternative compatibility path. An interactive
+EFI Shell prompt and a real command are **not yet confirmed**; see
+[FIRMWARE.md](FIRMWARE.md).
+
+## Layer map
 
 ```mermaid
 flowchart LR
-    subgraph USER["Użytkownik"]
-        APP["Aplikacja / CLI"]
-        BROWSER["Przeglądarka"]
+    subgraph USER["User"]
+        APP["Application / CLI"]
+        BROWSER["Browser"]
     end
 
-    subgraph SDK["Publiczny SDK Forge"]
+    subgraph SDK["Public Forge SDK"]
         FORGE["forge.js / forge.global.js<br/>Forge.create + vm.*"]
-        SCHEMA["forge-system/v1<br/>walidacja + limitery"]
+        SCHEMA["forge-system/v1<br/>validation + limits"]
     end
 
     subgraph HOST["Host API — JavaScript"]
         ENTRY["eos.js<br/>load / event / run"]
-        ADAPTER["qemu-backend.js<br/>adapter vtable"]
+        ADAPTER["qemu-backend.js<br/>vtable adapter"]
         MODULE["qemu-wasm-module.js<br/>FS + argv + PTY"]
         FSAPI["vm.fs<br/>read / readText"]
-        TERM["pre#terminal<br/>serial → tekst"]
+        TERM["pre#terminal<br/>serial → text"]
     end
 
-    subgraph CORE["Core — C3 skompilowany do WASM"]
-        ABI["api.c3<br/>eksporty C"]
-        CONFIG["config.c3<br/>walidacja JSON"]
-        MACHINE["machine.c3<br/>cykl życia"]
-        BACKEND["backend.c3<br/>rejestr backendów"]
-        EVENTS["events.c3<br/>kolejka zdarzeń"]
+    subgraph CORE["Core — C3 compiled to WASM"]
+        ABI["api.c3<br/>C exports"]
+        CONFIG["config.c3<br/>JSON validation"]
+        MACHINE["machine.c3<br/>lifecycle"]
+        BACKEND["backend.c3<br/>backend registry"]
+        EVENTS["events.c3<br/>event queue"]
     end
 
-    subgraph GUEST["Środowisko gościa"]
+    subgraph GUEST["Guest environment"]
         KERNEL["bzImage (Linux)"]
         ROOTFS["rootfs.bin (BusyBox)"]
         BIOS["SeaBIOS / VGABIOS"]
@@ -65,7 +70,7 @@ flowchart LR
     BIOS --> MODULE
     EVENTS -. "eos_event_pop()" .-> ENTRY
     MODULE -. "serial0-output-byte → EVENT.SERIAL" .-> ENTRY
-    ENTRY -. "callbacki zdarzeń" .-> TERM
+    ENTRY -. "event callbacks" .-> TERM
     FSAPI -. "read_file()" .-> ADAPTER
 
     classDef core fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
@@ -79,43 +84,44 @@ flowchart LR
     class APP,BROWSER user
 ```
 
-## Przepływ `load()` i `run()`
+## `load()` and `run()` flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant App as Aplikacja
+    participant App as Application
     participant Host as eos.js
     participant Core as C3 / WASM
     participant QEMU as QEMU WASM
-    participant Guest as Gość
+    participant Guest as Guest
 
     App->>Host: eos.load(config, engine)
     Host->>Core: eos_config_validate()
     Host->>Core: eos_machine_create()
-    Core-->>Host: handle + zdarzenia READY/STATE
+    Core-->>Host: handle + READY/STATE events
     App->>Host: vm.event("serial" | "ready" | "error" | ...)
     App->>Host: vm.run()
     Host->>Core: eos_backend_register() / set_backend() / start()
-    Host->>QEMU: init() → moduł Emscripten + preRun (FS)
+    Host->>QEMU: init() → Emscripten module + preRun (FS)
     QEMU->>Guest: -kernel /pack/bzImage + -drive /pack/*.img
-    Guest-->>QEMU: bajty konsoli na COM1
+    Guest-->>QEMU: console bytes on COM1
     QEMU-->>Host: PTY.write → serial0-output-byte
     Host->>Core: eos_event_emit(SERIAL, ...)
     Core-->>Host: eos_event_pop()
-    Host-->>App: callback event("serial") → pre#terminal
+    Host-->>App: event("serial") callback → pre#terminal
 ```
 
-Host inicjuje emulator w `backend.init()` — nie czeka na `readyPromise`, bo
-ten sygnał jest wysyłany dopiero po faktycznym załadowaniu modułu QEMU.
+The host initializes the emulator in `backend.init()` — it does not wait for
+`readyPromise`, because that signal is emitted only after the QEMU module has
+actually loaded.
 
-`qemu-wasm-module.js` pobiera asset-y (kernel, rootfs, BIOS) przez `fetch()`,
-zapisuje je do wirtualnego filesystemu Emscriptena w `preRun` i przekazuje
-QEMU ścieżki `/pack/...`. Dzięki temu nie jest potrzebny `file_packager` ani
-bundle `.data`. Brakujący `Module.pty` jest zastępowany minimalnym shimem, który
-przekierowuje wyjście konsoli gościa na zdarzenia `serial`.
+`qemu-wasm-module.js` fetches the assets (kernel, rootfs, BIOS) with `fetch()`,
+writes them into the Emscripten virtual filesystem in `preRun`, and passes
+`/pack/...` paths to QEMU. This avoids `file_packager` and a `.data` bundle. A
+missing `Module.pty` is replaced with a minimal shim that redirects guest console
+output to `serial` events.
 
-## Cykl życia maszyny
+## Machine lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -126,16 +132,16 @@ stateDiagram-v2
     RUNNING --> STOPPED: vm.stop()
     PAUSED --> STOPPED: vm.stop()
     STOPPED --> RUNNING: vm.run()
-    READY --> ERROR: błąd startu
-    RUNNING --> ERROR: błąd backendu
+    READY --> ERROR: startup error
+    RUNNING --> ERROR: backend error
     ERROR --> STOPPED: vm.stop()
     STOPPED --> [*]: vm.destroy()
     READY --> [*]: vm.destroy()
 ```
 
-Kody numeryczne stanów i zdarzeń są opisane w [ABI.md](ABI.md).
+Numeric state and event codes are described in [ABI.md](ABI.md).
 
-## Test end-to-end
+## End-to-end test
 
 ```mermaid
 flowchart LR
@@ -143,10 +149,10 @@ flowchart LR
     EMSDK --> WASM["build/eos-forge.wasm"]
     MOCK["tests/fixtures/mock-qemu-module.mjs"] --> TEST["tests/host.test.mjs"]
     WASM --> TEST
-    TEST --> RESULT["4/4: ABI lifecycle bez bootu QEMU"]
+    TEST --> RESULT["4/4: ABI lifecycle without QEMU boot"]
     SDK["js/forge-runtime.js"] --> BUILD["scripts/build-sdk.mjs → dist/"]
     BUILD --> SDKTEST["tests/forge.test.mjs"]
-    SDKTEST --> SDKRESULT["10/10: SDK + statyczna dystrybucja"]
+    SDKTEST --> SDKRESULT["10/10: SDK + static distribution"]
     ASM["tests/fixtures/boot.asm"] --> NASM["nasm -f bin"]
     NASM --> FLP["tests/fixtures/boot.flp (legacy)"]
 
@@ -158,26 +164,26 @@ flowchart LR
     class RESULT,SDKRESULT result
 ```
 
-Testy hosta używają atrapy emulatora — pełny cykl ABI można przetestować w Node
-bez WebAssembly threads i `SharedArrayBuffer`. Boot prawdziwego gościa jest
-weryfikowany ręcznie w przeglądarce przez `npm run debug:win` / `npm run debug`.
+Host tests use an emulator mock, so the full ABI lifecycle can be tested in Node
+without WebAssembly threads and `SharedArrayBuffer`. Real guest boot is verified
+manually in the browser with `npm run debug:win` / `npm run debug`.
 
-## Dlaczego taki podział
+## Why this split
 
-- **C3 core** nie dotyka DOM ani systemu plików — dzięki temu działa też natywnie
-  w testach jednostkowych.
-- **Host JS** tłumaczy świat zewnętrzny na stabilny ABI WASM: ładuje pliki,
-  rejestruje backend i odpytuje kolejkę zdarzeń.
-- **Backend QEMU WASM** (wymaga `npm run qemu-assets`) dostarcza rzeczywistą
-  wirtualizację x86_64 przez QEMU skompilowany do WebAssembly. Wymaga serwera z
-  nagłówkami COOP/COEP (`scripts/serve.py`), aby `SharedArrayBuffer` działał.
-- **Kolejka zdarzeń** rozprzęga szybkie zdarzenia emulatora od callbacków JS,
-  więc zdarzenia z `load()` nie giną przed zarejestrowaniem listenerów.
+- **C3 core** never touches the DOM or the filesystem, so it also runs natively
+  in unit tests.
+- **JS host** translates the outside world into a stable WASM ABI: it loads
+  files, registers the backend and polls the event queue.
+- **QEMU WASM backend** (requires `npm run qemu-assets`) provides real x86_64
+  virtualization through QEMU compiled to WebAssembly. It needs a server with
+  COOP/COEP headers (`scripts/serve.py`) so `SharedArrayBuffer` works.
+- **Event queue** decouples fast emulator events from JS callbacks, so events
+  emitted by `load()` are not lost before listeners are registered.
 
-`vm.fs.read()` / `vm.fs.readText()` (w SDK: `vm.fs.readStagedAsset()`) czytają
-**tylko pliki wstrzyknięte do runtime Emscriptena**, nie filesystem gościa.
-Publiczne `vm.fs.readdir()` / `vm.fs.getFile()` zawsze odrzucają błąd
-`ForgeUnsupportedError` — backend QEMU nie implementuje 9p. Szczegóły w
+`vm.fs.read()` / `vm.fs.readText()` (in the SDK: `vm.fs.readStagedAsset()`) read
+**only files injected into the Emscripten runtime**, not the guest filesystem.
+Public `vm.fs.readdir()` / `vm.fs.getFile()` always reject with
+`ForgeUnsupportedError` — the QEMU backend does not implement 9p. See
 [ABI.md](ABI.md#filesystem-bridge-9p--validator-only).
 
-Zobacz też: [IMPLEMENTATION.md](IMPLEMENTATION.md), [GETTING_STARTED.md](GETTING_STARTED.md), [ABI.md](ABI.md), [publiczną dokumentację SDK](index.html).
+See also: [IMPLEMENTATION.md](IMPLEMENTATION.md), [GETTING_STARTED.md](GETTING_STARTED.md), [ABI.md](ABI.md), [public SDK documentation](index.html).

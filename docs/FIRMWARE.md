@@ -1,0 +1,270 @@
+# Firmware: BIOS and UEFI (U-Boot / OVMF)
+
+This document describes two independent firmware paths in eos-forge and the
+currently verified state of U-Boot x86_64 boot in QEMU WASM. Das U-Boot is the
+**default UEFI firmware for EFI Shell**; OVMF remains an alternative
+compatibility backend.
+
+## 1. Architecture (no separate runtimes)
+
+Forge has **one** QEMU WASM backend. Firmware selection happens only through the
+system JSON — there is no separate runtime for BIOS and UEFI.
+
+| `firmware` | Firmware source | How QEMU loads it | Notes |
+| --- | --- | --- | --- |
+| `bios` | SeaBIOS (`pc-bios/bios-256k.bin`) | `-bios` | Existing, working path. Unchanged. |
+| `uefi` + `uefi.backend: "u-boot"` | `u-boot-x86_64.rom` | `-bios` | Default UEFI path for EFI Shell (U-Boot EFI loader). |
+| `uefi` + `uefi.backend: "ovmf"` | `OVMF_CODE.fd` + `OVMF_VARS.fd` | `-drive if=pflash` | Reference UEFI (full compatibility, but slow in WASM/TCG). |
+
+The legacy `ovmfCode` / `ovmfVars` syntax remains supported as a pflash alias
+for `uefi.backend: "ovmf"` (backward compatibility; the OVMF path is unchanged).
+
+Note that `-bios /pack/OVMF_CODE.fd` is **not** correct for this qemu-wasm build
+— OVMF must be loaded as pflash. U-Boot in `qemu-x86_64` mode, on the other hand,
+is a ROM loaded with `-bios`.
+
+`uefi.rom` is loaded into `/pack/uefi-rom.bin` and passed with `-bios`.
+Optionally, `vgabios-stdvga.bin` is attached as an option ROM.
+
+### System JSON schema
+
+```json
+{
+  "schema": "forge-system/v1",
+  "name": "my-uboot-efi",
+  "engine": "qemu-wasm",
+  "memory": 134217728,
+  "firmware": "uefi",
+  "uefi": {
+    "backend": "u-boot",
+    "rom": "../machine/firmware/u-boot-x86_64.rom"
+  },
+  "media": [
+    {
+      "type": "hda",
+      "url": "../machine/firmware/efi-superfloppy.img",
+      "transport": "modern"
+    }
+  ],
+  "display": { "width": 1024, "height": 768, "depth": 32 }
+}
+```
+
+This is the target EFI Shell configuration being introduced in parallel in
+`systems/efi-shell.json`: U-Boot as the default UEFI backend, a FAT superfloppy
+disk in `media`, and `transport: "modern"`. OVMF pflash is only an alternative
+compatibility path. The GPT image described in section 3 remains available for
+tests. This describes the intended configuration, not a confirmed boot: the EFI
+Shell prompt and a real command are still unverified.
+
+Validation (`forge-system/v1` in `js/forge-runtime.js` + `systems/schema.json`):
+
+- `firmware: "uefi"` requires **either** `uefi.rom` (U-Boot) **or** the pair
+  `uefi.code` + `uefi.vars` / `ovmfCode` + `ovmfVars` (OVMF).
+- `uefi.rom` must not be mixed with pflash fields.
+- `ovmfCode` and `ovmfVars` must appear together.
+- A `firmware` value other than `uefi` must not contain UEFI fields.
+- A system cannot inject engine/executable URLs — the SDK owns the URLs under
+  `/machine/`.
+- Optional `media[].interface` accepts `"virtio"` (default, no change to the
+  SeaBIOS/OVMF/Linux paths) or `"ide"`. IDE mode is for U-Boot `load ide ...`
+  diagnostics and is not required for ordinary systems.
+- Optional `media[].transport` accepts `"transitional"` (default, equivalent to
+  the existing `-drive if=virtio`) or `"modern"`. Mode `"modern"` emits an
+  explicit `-device virtio-blk-pci,disable-legacy=on` and is intended only for
+  U-Boot diagnostics with `CONFIG_VIRTIO_PCI_LEGACY=n`.
+
+## 2. Building U-Boot (reproducible)
+
+`scripts/build-u-boot-firmware.sh` builds Das U-Boot in an isolated Docker
+container (`ubuntu:24.04`) and writes:
+
+- `vendor/qemu_wasm/firmware/u-boot-x86_64.rom`
+- `vendor/qemu_wasm/firmware/u-boot-x86_64.meta.json`
+
+The script:
+
+- clones the official source `https://github.com/u-boot/u-boot.git`
+  (the canonical upstream is `https://source.denx.de/u-boot/u-boot.git`;
+  `U_BOOT_REPO` overrides it),
+- pins tag `v2024.10` by default (variables `U_BOOT_REF`, `U_BOOT_COMMIT`),
+- uses `make qemu-x86_64_defconfig`; `U_BOOT_CONFIG=qemu-x86_defconfig` builds
+  an alternative 32-bit version (according to U-Boot Kconfig, x86_32 is older
+  and more complete than the experimental x86_64), and `U_BOOT_ARTIFACT`
+  changes the output file name,
+- explicitly enables `CONFIG_EFI_LOADER`, `CONFIG_CMD_BOOTEFI`,
+  `CONFIG_CMD_BOOTEFI_HELLO`,
+- optionally sets `CONFIG_BOOTCOMMAND` through `U_BOOT_BOOTCMD`,
+- records repository, ref, commit, config, boot command, size, SHA256 and license
+  in the metadata.
+
+Run it with:
+
+```bash
+bash scripts/build-u-boot-firmware.sh
+# forced rebuild with an explicit boot command:
+U_BOOT_BOOTCMD='load virtio 0:0 0x1000000 EFI/BOOT/BOOTX64.EFI && bootefi 0x1000000' \
+  FORCE=1 bash scripts/build-u-boot-firmware.sh
+```
+
+Docker on Linux does not work in this environment (`protocol not available`);
+the script detects this and uses `docker.exe` from Windows. Required packages in
+the container:
+`build-essential bc bison flex python3 python3-dev python3-setuptools swig
+uuid-dev libssl-dev libgnutls28-dev pkg-config git ca-certificates make`.
+
+Current artifact (built with modern VirtIO transport only, an explicit
+`CONFIG_BOOTCOMMAND` that loads EFI Shell from FAT, and explicit console
+assignment to `serial,vidconsole`):
+
+- source commit: `f919c3a889f0ec7d63a48b5d0ed064386b0980bd` (`v2024.10`),
+- size: `2097152` bytes,
+- SHA256: `1f63ce8fd2dab5ef4aa9b92b6ddb4638724a0ece190c53576bf2082a2e693afe`,
+- `boot_command`: `setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; virtio scan; load virtio 0:0 0x1000000 EFI/BOOT/BOOTX64.EFI && bootefi 0x1000000`.
+- additionally: `CONFIG_SPL_VIDEO=n`, `CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000`,
+  `CONFIG_SYS_MALLOC_F_LEN=0x10000` (fixes `alloc_simple() alloc space
+  exhausted` in SPL) and `CONFIG_VIRTIO_PCI_LEGACY=n` with
+  `CONFIG_VIRTIO_PCI=y` still set.
+
+Note: `scripts/config --set-str` passes its value through `sed`, where `&` means
+the whole match. The script escapes `&` and `\` before writing, so `&&` in the
+boot command is preserved literally.
+
+## 3. FAT disk with a real EFI Shell
+
+`scripts/build-efi-shell-image.sh` creates a reproducible GPT/FAT16 image:
+
+- downloads `shellx64.efi` from the `26H2` release of the
+  [pbatard/UEFI-Shell](https://github.com/pbatard/UEFI-Shell) project and
+  verifies SHA256
+  `4922d9885ac92d8ab58e5da4eb8ad6cbfbe651ea9cdc03a1ba67355e5ede83b1`,
+- creates a 32 MiB GPT with one `EF00` partition (EFI System Partition),
+- places `EFI/BOOT/BOOTX64.EFI` on it,
+- writes `vendor/qemu_wasm/firmware/efi-shell-disk.img` and the metadata file
+  `efi-shell-disk.meta.json` (SHA256 of the whole image; current image:
+  `a5c926770ba5341005e813c59200b74781d61a59102bb0520756792b1f991d51`).
+
+`efi-superfloppy.img` is also used for `bootefi` tests — a non-partitioned
+16 MiB FAT16 volume with the same EFI Shell file (U-Boot `virtio 0:0` reads it
+as the whole device). The script writes its metadata as well; the current image
+is exactly `16777216` bytes with SHA256
+`10514544b3bbb3b2d91c45a46d5e9e32bde5318a295fc31dccfc15a8bb55b732`.
+Two generator bugs were fixed: the `EFI-SHELL` volume label had 9 characters,
+which lengthened the 11-byte FAT 8.3 directory entry and the whole image by one
+byte; and the sector count was written into a 32-bit field even though both
+images fit in the FAT16 16-bit field (`tot16`). A further fix moved the file
+data to cluster 4 directly after the `EFI`/`BOOT` directories — the previous
+generator left two dead clusters marked EOC, which could confuse FAT readers.
+Despite these fixes, U-Boot qemu-x86_64 still does not read the FAT directory
+through AHCI in qemu-wasm.
+
+The EFI Shell used is a real EFI application (not an emulation, not a synthetic
+test).
+
+## 4. Runtime verification status (as of 2026-12-19)
+
+Results from real QEMU WASM in a browser (CDP/Chrome, canvas mounted before
+`vm.start()`):
+
+### What works
+
+- `npm test` passes (21/21, including firmware, IDE and provenance tests).
+- U-Boot `v2024.10` **boots** as `-bios` in QEMU WASM: SPL reports
+  `Video: 1024x768x32`, and U-Boot proper reaches `Hit any key to stop
+  autoboot` and the console. After disabling `CONFIG_SPL_VIDEO` and enlarging
+  both malloc arenas, `alloc_simple() alloc space exhausted` no longer appears
+  in the current log (build 8).
+- The QEMU framebuffer bridge **works**: a direct read from WASM returns
+  `ForgeFramebuffer {magic=0x464f5247 ("FORG"), width=640, height=480,
+  data_ptr>0, sequence}` with an increasing `sequence`. The same applies to the
+  Linux/SeaBIOS path. Pixel data is still black until the guest draws something
+  on VGA (booting in WASM/TCG takes much longer than in native QEMU).
+- The ROM build script and the EFI image build script are reproducible and
+  record the commit and SHA256 in metadata.
+- SeaBIOS and OVMF (pflash) remain untouched.
+- Optional `media[].interface: "ide"` validates correctly and generates
+  `-drive if=ide,...` (covered by a unit test); the default `virtio` is
+  unchanged.
+
+### What does not work / remains open
+
+- **The canvas stays black** (zero non-black pixels in the WASM data and on the
+  canvas), even though the framebuffer bridge returns a valid `FORG` 640x480.
+  U-Boot reports `Video: 1024x768x0`, but the QEMU VGA surface remains in the
+  default 640x480 mode and is not populated.
+- A marker test (`echo BEFORE;virtio scan;echo SCAN_DONE;...`) shows that the
+  hang happens **inside `virtio scan`**: `BEFORE` appears but `SCAN_DONE` never
+  does (not even after 105 s). This applies to both the default `transitional`
+  transport (`-drive if=virtio`) and explicitly modern mode
+  (`-device virtio-blk-pci,disable-legacy=on`). There is no `load`, no `bootefi`
+  and no EFI Shell output. This is a VirtIO emulation limitation of this
+  qemu-wasm build, not a FAT or partition-index error.
+- Without `virtio scan`, the explicit `CONFIG_BOOTCOMMAND` with
+  `load virtio 0:0 ... && bootefi ...` fails with
+  `** Bad device specification virtio 0 **` /
+  `Couldn't find partition virtio 0:0` / `do_load() Can't set block device`,
+  because the device was never probed.
+- IDE diagnostics with explicit `ide reset; ide info` prove that the disk is
+  detected: `Bus 0: OK`, `Device 0: QEMU HARDDISK`, correct capacity
+  (16 MiB for the superfloppy, 32 MiB for GPT). ATA PIO reads still fail:
+  `Error (no IRQ) dev 0 blk 0: status 0xd0`,
+  `IDE read: device 0 not ready`, `fs_devread() ** fs_devread read error -
+  block`. For the GPT image, `** No partition table - ide 0 **` also appears
+  because GPT sectors cannot be read. This is an IDE/ATA emulation limitation of
+  this qemu-wasm build, not an error in the `0:0` / `0:1` partition index.
+- A rebuild with `CONFIG_VIRTIO_PCI_LEGACY=n` (SHA256
+  `1f63ce8fd2dab5ef4aa9b92b6ddb4638724a0ece190c53576bf2082a2e693afe`)
+  was performed and does remove the earlier state of "no characters after the
+  countdown", but it does not remove the `virtio scan` hang itself.
+- AHCI diagnostics (`-device ich9-ahci` + `scsi scan`) confirm disk detection
+  and capacity (`QEMU HARDDISK`, `Capacity: 16.0 MB`), but `fatls` returns
+  `0 file(s), 0 dir(s)` and `load scsi 0:0 ...` ends with
+  `do_load() Failed to load 'EFI/BOOT/BOOTX64.EFI'`. Neither the FAT16 BPB fix
+  (`tot16`) nor a valid cluster chain starting at cluster 4 changed this result.
+  For the GPT image, `part list` recognises the EFI type from PMBR, but
+  `invalid partition 1` means the GPT data is not accepted by `find_valid_gpt()`
+  in U-Boot. This is an AHCI/ATA and sector-read emulation limitation in this
+  qemu-wasm build, not a defect in the EFI application itself (the `scsi 0:0`
+  syntax was also verified as a valid whole-device FAT read).
+- Automatic U-Boot bootflow (without a custom bootcmd) reports:
+  `efi_set_blk_dev_to_system_partition() No EFI system partition`,
+  `efi_var_to_file() Failed to persist EFI variables`,
+  `fatal: no kernel available`.
+- The CD-ROM/ISO path fails in this qemu-wasm build:
+  `Error (no IRQ) dev 2 blk 10: status 0x41`,
+  `ATAPI_ISSUE: (no DRQ)`, `device 2 not ready status 80`.
+
+**We do not declare the criterion successful** ("U-Boot displays a console on
+the canvas and runs a real EFI application from FAT") until a real browser test
+confirms it.
+
+### Next steps
+
+1. Document the failure of every real block bus (VirtIO, IDE/ATA, ATAPI/AHCI) in
+   this qemu-wasm; the AHCI path has already been checked and does not read the
+   FAT directory. A 32-bit U-Boot was also built
+   (`qemu-x86_defconfig`, SHA256
+   `12921b74dfc068ba61a24edb7dde3b1f3c3954aff88a5e758d470adcbe6861f6`)
+   together with an image containing `shellia32.efi`; it is the correct
+   architecture for `bootefi`, but 32-bit U-Boot also stops at `virtio scan` in
+   this qemu-wasm.
+2. If EFI Shell starts but the canvas is black, investigate video configuration:
+   `CONFIG_VIDEO`, `CONFIG_VGA`, `CONFIG_BOCHS_VBE`, other `-vga` modes
+   supported by this qemu-wasm build, and console selection in
+   `forgen_capture_framebuffer` (currently it takes the first console with a
+   surface).
+3. Regression tests for artifact metadata and EFI image structure are already
+   added.
+
+## 5. License and distribution
+
+- Das U-Boot: **GPL-2.0+** (upstream `Licenses/`). The ROM is built from source
+  and may be distributed as a separate firmware component; the distributor must
+  provide source access under GPLv2 §3.
+- UEFI Shell (pbatard/edk2 release 26H2): distributed as a separate firmware
+  asset; keep the upstream UEFI Shell license notice.
+- QEMU remains GPLv2 as a separate component — see
+  [`../THIRD-PARTY.md`](../THIRD-PARTY.md). Forge (GPL-3.0) does not relicense
+  QEMU or the firmware.
+- Metadata in `vendor/qemu_wasm/firmware/*.meta.json` is the authoritative
+  source for versions and hashes of every artifact.

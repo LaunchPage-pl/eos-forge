@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
 import QemuMachine from '../js/qemu-wasm-module.js';
 import { capturedConfig } from './fixtures/capturing-qemu-module.mjs';
 
@@ -268,6 +269,107 @@ test('QEMU module config uses SDL framebuffer args when a canvas is mounted', as
 	assert.ok(!config.arguments.includes('-nographic'));
 });
 
+test('QEMU PTY input is queued, wakes waiting readers and reaches guest stdin', async () => {
+	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
+	const machine = new QemuMachine({
+		qemuJsUrl: jsUrl,
+		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+		qemuWorkerUrl: 'https://forge.example/machine/qemu.worker.js',
+	});
+	await machine.init();
+	const pty = capturedConfig().pty;
+
+	// Same contract QEMU's Emscripten TTY uses: empty read, then wait for
+	// onReadable() before calling read(length) again.
+	assert.equal(pty.readable, false);
+	assert.deepEqual([...pty.read(64)], []);
+	let wakeups = 0;
+	const waiter = pty.onReadable(() => { wakeups++; });
+
+	machine.keyboard_send_text('ver\r');
+	assert.equal(wakeups, 1, 'queued input must wake the pending guest read');
+	assert.equal(pty.readable, true);
+	assert.equal(new TextDecoder().decode(pty.read(2)), 've', 'read(length) must honour the TTY buffer size');
+	assert.equal(pty.readable, true);
+	assert.equal(new TextDecoder().decode(pty.read(64)), 'r\r');
+	assert.equal(pty.readable, false, 'an empty queue must not look readable');
+	assert.equal(wakeups, 1, 'reading guest input must not re-notify the waiter');
+
+	// Output bridge is unchanged: guest -> host serial events.
+	const serial = [];
+	machine.add_listener('serial0-output-byte', (byte) => serial.push(byte));
+	pty.write(new Uint8Array([0x48, 0x69]));
+	assert.deepEqual(serial, [0x48, 0x69]);
+
+	// Disposed waiters are not called again; later input stays queued.
+	waiter.dispose();
+	machine.keyboard_send_text('ls\r');
+	assert.equal(wakeups, 1);
+	assert.equal(new TextDecoder().decode(pty.read(8)), 'ls\r');
+});
+
+test('QEMU PTY keeps input queued before init and receives the same instance', async () => {
+	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
+	const machine = new QemuMachine({
+		qemuJsUrl: jsUrl,
+		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+	});
+	machine._prepareAssets = async () => ({ files: [], args: [] });
+
+	// Host may type while assets are still downloading.
+	machine.keyboard_send_text('fs0:\r');
+	await machine.init();
+	const pty = capturedConfig().pty;
+	assert.equal(pty, machine._pty);
+	assert.equal(new TextDecoder().decode(pty.read(16)), 'fs0:\r');
+});
+
+test('QEMU scancode input is translated to serial characters', () => {
+	const machine = new QemuMachine({});
+	// v e r Enter (XT set 1 make codes)
+	machine.keyboard_send_scancodes([0x2f, 0x12, 0x13, 0x1c]);
+	assert.equal(new TextDecoder().decode(machine._pty.read(16)), 'ver\r');
+
+	// Left Shift held across calls, released by its break code.
+	machine.keyboard_send_scancodes([0x2a, 0x2f]);
+	machine.keyboard_send_scancodes([0xaa, 0x2f]);
+	assert.equal(new TextDecoder().decode(machine._pty.read(16)), 'Vv');
+
+	// Shifted digit, key-up of a regular key and extended keys are handled.
+	machine.keyboard_send_scancodes([0x2a, 0x02, 0xaa, 0x83, 0xe0, 0x48, 0xe0, 0xc8, 0x12]);
+	assert.equal(new TextDecoder().decode(machine._pty.read(16)), '!e');
+
+	// Empty or invalid input is ignored, not thrown.
+	assert.equal(machine.keyboard_send_scancodes(null), 0);
+	assert.equal(machine.keyboard_send_text(''), 0);
+	assert.equal(machine._pty.readable, false);
+});
+
+test('QEMU module can attach a hard disk as IDE for U-Boot EFI tests', async () => {
+	const machine = new QemuMachine({
+		media: [{ type: 'hda', url: 'https://forge.example/disk.img', interface: 'ide' }],
+	});
+	machine._fetch = async () => {};
+	const { args } = await machine._prepareAssets();
+	assert.ok(args.includes('-drive'));
+	assert.ok(args.some((arg) => /^if=ide,index=0,media=disk,format=raw,file=/.test(arg)), args.join(' '));
+
+	const virtio = new QemuMachine({
+		media: [{ type: 'hda', url: 'https://forge.example/disk.img' }],
+	});
+	virtio._fetch = async () => {};
+	const virtioArgs = (await virtio._prepareAssets()).args;
+	assert.ok(virtioArgs.some((arg) => /^if=virtio,format=raw,file=/.test(arg)), virtioArgs.join(' '));
+
+	const modern = new QemuMachine({
+		media: [{ type: 'hda', url: 'https://forge.example/disk.img', transport: 'modern' }],
+	});
+	modern._fetch = async () => {};
+	const modernArgs = (await modern._prepareAssets()).args;
+	assert.ok(modernArgs.some((arg) => /^if=none,id=hd0,media=disk,format=raw,file=/.test(arg)), modernArgs.join(' '));
+	assert.ok(modernArgs.some((arg) => /^virtio-blk-pci,drive=hd0,disable-legacy=on,disable-modern=off$/.test(arg)), modernArgs.join(' '));
+});
+
 test('QEMU asset build script enables SDL and exports a guest framebuffer', async () => {
 	const script = await fs.readFile(path.join(ROOT, 'scripts/fetch-qemu-assets.sh'), 'utf8');
 	assert.match(script, /QEMU_WASM_SDL:-1/);
@@ -311,4 +413,145 @@ test('distributed notice keeps the full QEMU GPLv2/source notice', async () => {
 	assert.ok(notice.includes('**not**') && notice.includes('relicensed under GPL-3.0'));
 	assert.match(notice, /corresponding source/i);
 	assert.match(notice, /0ef7b4e2814b231705d8371dd7997f5b72e70baf/);
+});
+
+test('default EFI shell system uses Das U-Boot ROM and no OVMF pflash fields', async () => {
+	const config = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', 'efi-shell.json'), 'utf8'));
+	assert.equal(config.firmware, 'uefi');
+	assert.equal(config.uefi?.backend, 'u-boot');
+	assert.equal(config.uefi?.rom, '../machine/firmware/u-boot-x86_64.rom');
+	assert.equal(config.memory, 134217728);
+	assert.equal(config.bootOrder, 'hdd');
+	assert.deepEqual(config.media, [
+		{ type: 'hda', url: '../machine/firmware/efi-superfloppy.img', transport: 'modern' },
+	]);
+	assert.equal(config.ovmfCode, undefined);
+	assert.equal(config.ovmfVars, undefined);
+	assert.equal(config.uefi?.code, undefined);
+	assert.equal(config.uefi?.vars, undefined);
+	const result = Forge.validateSystem(config, { base: new URL('https://forge.launchpage.pl/systems/') });
+	assert.equal(result.valid, true, result.errors.join('; '));
+});
+
+test('schema supports BIOS, U-Boot ROM UEFI and OVMF pflash UEFI', async () => {
+	const base = {
+		schema: 'forge-system/v1',
+		name: 'firmware-test',
+		engine: 'qemu-wasm',
+		memory: 64 * 1024 * 1024,
+		firmware: 'uefi',
+		media: [{ type: 'hda', url: 'disk.img' }],
+	};
+	const { server, url } = await serve(path.join(ROOT, 'dist'));
+	try {
+		const res = await fetch(`${url}/systems/schema.json`);
+		assert.ok(res.ok);
+		const validate = (system) => Forge.validateSystem(system, {
+			base: url,
+			systemUrl: `${url}/systems/test.json`,
+		});
+		const valid = (system) => {
+			const result = validate(system);
+			assert.equal(result.valid, true, result.errors.join('; '));
+		};
+		const invalid = (system, expected) => {
+			const result = validate(system);
+			assert.equal(result.valid, false);
+			assert.ok(result.errors.some((e) => expected.test(e)), result.errors.join('; '));
+		};
+		// Both UEFI backends are accepted.
+		valid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' } });
+		valid({ ...base, uefi: { backend: 'ovmf', code: 'firmware/OVMF_CODE.fd', vars: 'firmware/OVMF_VARS.fd' } });
+		valid({ ...base, ovmfCode: 'firmware/OVMF_CODE.fd', ovmfVars: 'firmware/OVMF_VARS.fd' });
+		// BIOS is still accepted without any UEFI fields.
+		valid({ ...base, firmware: 'bios' });
+		valid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' }, media: [{ type: 'hda', url: 'disk.img', interface: 'ide' }] });
+		valid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' }, media: [{ type: 'hda', url: 'disk.img', transport: 'modern' }] });
+		// Invalid combinations are rejected.
+		invalid({ ...base }, /uefi\.rom|ovmfCode|uefi\.code/);
+		invalid({ ...base, uefi: { rom: 'a.bin', code: 'b.fd' } }, /either|both|ovmf/);
+		invalid({ ...base, firmware: 'bios', uefi: { rom: 'a.bin' } }, /require/);
+		invalid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' }, media: [{ type: 'hda', url: 'disk.img', interface: 'scsi' }] }, /interface/);
+		invalid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' }, media: [{ type: 'hda', url: 'disk.img', transport: 'legacy' }] }, /transport/);
+	} finally {
+		server.close();
+	}
+});
+
+test('U-Boot firmware build script pins sources and records provenance', async () => {
+	const script = await fs.readFile(path.join(ROOT, 'scripts/build-u-boot-firmware.sh'), 'utf8');
+	assert.match(script, /qemu-x86_64_defconfig/);
+	assert.match(script, /CONFIG_EFI_LOADER/);
+	assert.match(script, /u-boot-x86_64\.rom/);
+	assert.match(script, /sha256/);
+	assert.match(script, /docker/);
+	assert.match(script, /U_BOOT_BOOTCMD/);
+	assert.match(script, /CONFIG_VIRTIO_PCI_LEGACY/);
+	assert.match(script, /U_BOOT_CONFIG/);
+	assert.match(script, /U_BOOT_ARTIFACT/);
+	// A stray apostrophe in the single-quoted Docker payload used to escape
+	// the quote and execute config commands on the host instead.
+	const syntax = spawnSync('bash', ['-n'], { input: script, encoding: 'utf8' });
+	assert.equal(syntax.status, 0, syntax.stderr);
+});
+
+test('EFI shell disk build script pins the shell and creates an ESP', async () => {
+	const script = await fs.readFile(path.join(ROOT, 'scripts/build-efi-shell-image.sh'), 'utf8');
+	assert.match(script, /shellx64\.efi/);
+	assert.match(script, /SHELL_SHA256/);
+	assert.match(script, /EF00/);
+	assert.match(script, /EFI\/BOOT\/BOOTX64\.EFI/);
+});
+
+test('U-Boot ROM and EFI disk artifacts have consistent provenance metadata', async () => {
+	const firmwareDir = path.join(ROOT, 'vendor', 'qemu_wasm', 'firmware');
+	const romPath = path.join(firmwareDir, 'u-boot-x86_64.rom');
+	const metaPath = path.join(firmwareDir, 'u-boot-x86_64.meta.json');
+	const rom = await fs.readFile(romPath);
+	const meta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+	assert.equal(meta.artifact, 'u-boot-x86_64.rom');
+	assert.equal(meta.source_ref, 'v2024.10');
+	assert.match(meta.source_commit, /^[0-9a-f]{40}$/);
+	assert.equal(meta.config, 'qemu-x86_64_defconfig');
+	assert.match(meta.boot_command, /virtio scan/);
+	assert.match(meta.boot_command, /bootefi/);
+	assert.equal(meta.size_bytes, rom.length);
+	const crypto = await import('node:crypto');
+	assert.equal(meta.sha256, crypto.createHash('sha256').update(rom).digest('hex'));
+
+	const diskPath = path.join(firmwareDir, 'efi-shell-disk.img');
+	const diskMetaPath = path.join(firmwareDir, 'efi-shell-disk.meta.json');
+	const disk = await fs.readFile(diskPath);
+	const diskMeta = JSON.parse(await fs.readFile(diskMetaPath, 'utf8'));
+	assert.equal(diskMeta.shell_sha256, '4922d9885ac92d8ab58e5da4eb8ad6cbfbe651ea9cdc03a1ba67355e5ede83b1');
+	assert.equal(diskMeta.size_bytes, disk.length);
+	assert.equal(diskMeta.disk_sha256, crypto.createHash('sha256').update(disk).digest('hex'));
+	assert.equal(diskMeta.efi_path, 'EFI/BOOT/BOOTX64.EFI');
+	// The ESP is smaller than 65536 sectors, so FAT16 must use the 16-bit
+	// total-sector field at offset 19 (not the 32-bit field at offset 32).
+	const espBootSector = 2048 * 512;
+	assert.equal(disk.readUInt16LE(espBootSector + 19), 63454);
+	assert.equal(disk.readUInt32LE(espBootSector + 32), 0);
+
+	// GPT protective MBR + EF00 partition entry.
+	assert.equal(disk[510], 0x55);
+	assert.equal(disk[511], 0xaa);
+	assert.equal(disk[450], 0xee); // protective MBR partition type
+	// EFI System Partition type GUID C12A7328-F81F-11D2-BA4B-00A0C93EC93B,
+	// stored by GPT in mixed-endian form in the first partition entry at LBA 2.
+	const espGuid = Buffer.from('28732ac11ff8d211ba4b00a0c93ec93b', 'hex');
+	assert.ok(disk.slice(1024, 1024 + 128).subarray(0, 16).equals(espGuid), 'EFI System Partition GUID not found');
+
+	const floppyPath = path.join(firmwareDir, 'efi-superfloppy.img');
+	const floppyMetaPath = path.join(firmwareDir, 'efi-superfloppy.meta.json');
+	const floppy = await fs.readFile(floppyPath);
+	const floppyMeta = JSON.parse(await fs.readFile(floppyMetaPath, 'utf8'));
+	assert.equal(floppyMeta.shell_sha256, '4922d9885ac92d8ab58e5da4eb8ad6cbfbe651ea9cdc03a1ba67355e5ede83b1');
+	assert.equal(floppyMeta.size_bytes, floppy.length);
+	assert.equal(floppyMeta.disk_sha256, crypto.createHash('sha256').update(floppy).digest('hex'));
+	assert.equal(floppyMeta.efi_path, 'EFI/BOOT/BOOTX64.EFI');
+	assert.equal(floppy.length, 16 * 1024 * 1024);
+	assert.equal(floppy.readUInt32LE(28), 0); // hidden sectors for an unpartitioned superfloppy
+	assert.equal(floppy.readUInt16LE(19), 32768); // FAT16 total sector count
+	assert.equal(floppy.readUInt32LE(32), 0);
 });

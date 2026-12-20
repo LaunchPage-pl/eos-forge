@@ -16,6 +16,16 @@
     "template": { "type": "boolean" },
     "bootOrder": { "enum": ["auto", "floppy", "cdrom", "hdd"] },
     "firmware": { "enum": ["bios", "uefi"] },
+    "uefi": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": { "enum": ["u-boot", "ovmf"] },
+        "rom": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
+        "vars": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" }
+      }
+    },
     "kernel": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
     "initrd": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
     "ovmfCode": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
@@ -31,7 +41,9 @@
         "properties": {
           "type": { "enum": ["fda", "fdb", "cdrom", "hda", "hdb", "multiboot"] },
           "url": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
-          "async": { "type": "boolean" }
+          "async": { "type": "boolean" },
+          "interface": { "enum": ["virtio", "ide"] },
+          "transport": { "enum": ["transitional", "modern"] }
         }
       }
     },
@@ -47,18 +59,24 @@
   },
   "allOf": [
     {
+      "if": { "properties": { "firmware": { "const": "uefi" } }, "required": ["firmware"] },
+      "then": {
+        "anyOf": [
+          { "required": ["uefi"], "properties": { "uefi": { "required": ["rom"] } } },
+          { "required": ["uefi"], "properties": { "uefi": { "required": ["code", "vars"] } } },
+          { "required": ["ovmfCode", "ovmfVars"] }
+        ]
+      }
+    },
+    {
       "if": { "properties": { "template": { "const": false } }, "required": ["template"] },
       "then": {
         "anyOf": [
           { "required": ["kernel"] },
           { "properties": { "media": { "minItems": 1 } }, "required": ["media"] },
-          { "properties": { "firmware": { "const": "uefi" } }, "required": ["firmware", "ovmfCode", "ovmfVars"] }
+          { "properties": { "firmware": { "const": "uefi" } }, "required": ["firmware"] }
         ]
       }
-    },
-    {
-      "if": { "properties": { "firmware": { "const": "uefi" } }, "required": ["firmware"] },
-      "then": { "required": ["ovmfCode", "ovmfVars"] }
     }
   ]
 }

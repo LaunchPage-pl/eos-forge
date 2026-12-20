@@ -175,7 +175,9 @@ const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
 		<tr><td><code>name</code></td><td>1–63 characters.</td></tr>
 		<tr><td><code>memory</code></td><td>Power of two, 16 MiB–1 GiB.</td></tr>
 		<tr><td><code>bootOrder</code></td><td><code>auto</code>, <code>floppy</code>, <code>cdrom</code> or <code>hdd</code>.</td></tr>
-		<tr><td><code>media</code></td><td>At most 8 entries; types <code>fda</code>, <code>fdb</code>, <code>cdrom</code>, <code>hda</code>, <code>hdb</code>, <code>multiboot</code>.</td></tr>
+		<tr><td><code>firmware</code></td><td><code>auto</code>, <code>bios</code> or <code>uefi</code>. UEFI requires either <code>uefi.rom</code> (Das U-Boot) or OVMF pflash fields.</td></tr>
+		<tr><td><code>uefi</code></td><td><code>{ "backend": "u-boot", "rom": "..." }</code> for Das U-Boot, or <code>{ "backend": "ovmf", "code": "...", "vars": "..." }</code> for OVMF. Do not mix ROM and pflash fields.</td></tr>
+		<tr><td><code>media</code></td><td>At most 8 entries; types <code>fda</code>, <code>fdb</code>, <code>cdrom</code>, <code>hda</code>, <code>hdb</code>, <code>multiboot</code>. Optional <code>interface</code> is <code>virtio</code> (default) or <code>ide</code>; optional <code>transport</code> is <code>transitional</code> (default) or <code>modern</code>.</td></tr>
 		<tr><td><code>kernel</code>, <code>initrd</code></td><td>Optional HTTP(S) URLs for direct kernel boot.</td></tr>
 		<tr><td><code>template</code></td><td><code>true</code> marks a deliberately unbootable, documentation-only configuration.</td></tr>
 	</table>
@@ -189,9 +191,9 @@ const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
 Cross-Origin-Embedder-Policy: require-corp</code></pre>
 	<p>Firefox and Safari are not verified in v1; pthread/WebAssembly support and cross-origin isolation requirements differ between them. Test on your target browsers before shipping.</p>
 	<ul>
-		<li>x86_64 guests only; canvas framebuffer with SDL2 keyboard/mouse, or a text-only serial console. No UEFI/OVMF, networking or 9p guest filesystem bridge.</li>
+		<li>x86_64 guests only; canvas framebuffer with SDL2 keyboard/mouse, or a text-only serial console. No networking or 9p guest filesystem bridge.</li>
+		<li>Das U-Boot ROM can be selected as UEFI-capable firmware with <code>uefi.backend: "u-boot"</code>; OVMF pflash remains an alternative backend. U-Boot boots and emits serial output, but the EFI Shell prompt is not yet verified in qemu-wasm because block-device reads are limited.</li>
 		<li>No networking, audio, VirtIO GPU, save/restore or generic guest filesystem access.</li>
-		<li>UEFI/OVMF is not implemented in the current QEMU adapter; only BIOS boot is accepted.</li>
 		<li>Maximum 8 machines per core instance; events are bounded (128 queued messages).</li>
 		<li>Cross-origin SDK use requires CORS and <code>Cross-Origin-Resource-Policy: cross-origin</code> on static assets (provided in <code>_headers</code> / <code>.htaccess</code>).</li>
 	</ul>

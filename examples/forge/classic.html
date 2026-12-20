@@ -33,7 +33,7 @@
 				vm.on('error', function (event) { status.textContent = 'VM error: ' + event.message; });
 				vm.display.mount(document.getElementById('screen'));
 				await vm.start();
-				status.textContent = 'QEMU started — OVMF EFI Shell framebuffer above.';
+				status.textContent = 'QEMU started - Das U-Boot firmware framebuffer above.';
 				window.demoVm = vm;
 			} catch (error) {
 				status.textContent = 'failed: ' + error.message;

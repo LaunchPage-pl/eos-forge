@@ -1,51 +1,54 @@
 # Getting started
 
-## Szybka ścieżka
+## Quick path
 
 ```bash
-npm run qemu-assets  # raz: QEMU WASM + guest (Docker + sieć)
+npm run qemu-assets  # one time: QEMU WASM + guest (Docker + network)
 npm run build        # C3 → build/eos-forge.wasm + build/eos-forge.cjs
-npm test             # testy ABI + testy SDK i pełny build statyczny
-npm run build:dist   # publikowalny katalog dist/ (Forge SDK + /machine/ + /systems/)
-npm run serve:dist   # lokalny serwer dist/ z nagłówkami COOP/COEP i MIME WASM
-npm run debug        # build + serwer HTTP przykładu (COOP/COEP)
+npm test             # ABI tests + SDK tests and full static build
+npm run build:dist   # publishable dist/ directory (Forge SDK + /machine/ + /systems/)
+npm run serve:dist   # local dist/ server with COOP/COEP headers and WASM MIME type
+npm run debug        # build + HTTP server for the example (COOP/COEP)
 ```
 
-`npm run fixture` buduje legacy `tests/fixtures/boot.flp` używany przez
-`npm test`; do uruchomienia `examples/basic` nie jest potrzebny.
+`npm run fixture` builds the legacy `tests/fixtures/boot.flp` used by
+`npm test`; it is not needed to run `examples/basic`.
 
-## Jak odpalić na Windowsie (WSL + Git Bash)
+## How to run on Windows (WSL + Git Bash)
 
-Kompilacja WASM idzie na WSL (potrzebny `c3c` + `emcc`), a serwer HTTP możesz odpalić na Windowsie.
+The WASM build runs in WSL (you need `c3c` and `emcc`), and the HTTP server can
+run on Windows.
 
-1. **Pobierz zmiany** (w katalogu repo):
+1. **Pull changes** (in the repository directory):
    ```powershell
    git pull
    ```
 
-2. **Zbuduj WASM** (WSL, katalog repo):
+2. **Build WASM** (WSL, repository directory):
    ```bash
    npm run build
    ```
-   Wymaga: C3C (`~/.c3/c3c`) i Emscripten (`emcc` na PATH). `scripts/build.sh` sam doda `~/.c3` do PATH.
+   Requires C3C (`~/.c3/c3c`) and Emscripten (`emcc` on PATH).
+   `scripts/build.sh` adds `~/.c3` to PATH automatically.
 
-3. **Pobierz artefakty QEMU WASM razem z gościem** (raz, wymaga Docker + sieć):
+3. **Fetch the QEMU WASM artifacts and guest** (once, requires Docker + network):
    ```bash
    npm run qemu-assets
    ```
-   Pliki trafią do `vendor/qemu_wasm/` (nie są commitowane):
-   - `qemu-system-x86_64.{wasm,js,worker.js}` — emulator,
-   - `pc-bios/` — SeaBIOS i VGA BIOS,
-   - `guest/bzImage` i `guest/rootfs.bin` — mały BusyBox Linux używany przez przykład.
+   Files land in `vendor/qemu_wasm/` (not committed):
+   - `qemu-system-x86_64.{wasm,js,worker.js}` — the emulator,
+   - `pc-bios/` — SeaBIOS and VGA BIOS,
+   - `guest/bzImage` and `guest/rootfs.bin` — the small BusyBox Linux used by the example.
 
-   Skrypt pomija już zbudowane elementy; wymuś przebudowę przez `FORCE=1 npm run qemu-assets`.
+   The script skips artifacts that are already built; force a rebuild with
+   `FORCE=1 npm run qemu-assets`.
 
-4. **Nie trzeba przygotowywać obrazu gościa ręcznie** — `examples/basic/config.json`
-   wskazuje na `vendor/qemu_wasm/guest/` wygenerowany w kroku 3.
+4. **No manual guest image preparation is needed** — `examples/basic/config.json`
+   points at `vendor/qemu_wasm/guest/` generated in step 3.
 
-5. **Uruchom serwer HTTP** (Windows, w katalogu repo):
+5. **Start the HTTP server** (Windows, in the repository directory):
 
-   PowerShell (najprostsze na Windows):
+   PowerShell (simplest on Windows):
    ```powershell
    npm run debug:win
    ```
@@ -55,22 +58,25 @@ Kompilacja WASM idzie na WSL (potrzebny `c3c` + `emcc`), a serwer HTTP możesz o
    npm run debug
    ```
 
-   Jeśli port 8080 jest zajęty (PowerShell):
+   If port 8080 is busy (PowerShell):
    ```powershell
    $env:PORT="8081"; npm run debug:win
    ```
 
-   Można też ręcznie: `python scripts/serve.py --port 8080 --bind 127.0.0.1`.
-   Używamy własnego serwera, ponieważ QEMU WASM wymaga nagłówków
-   `Cross-Origin-Opener-Policy` i `Cross-Origin-Embedder-Policy` (SharedArrayBuffer).
-   Zwykły `python -m http.server` ich nie wysyła i skutkuje czarnym ekranem.
+   You can also run `python scripts/serve.py --port 8080 --bind 127.0.0.1`
+   manually. We use our own server because QEMU WASM requires the
+   `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers
+   (SharedArrayBuffer). A plain `python -m http.server` does not send them and
+   results in a black screen.
 
-6. **Otwórz w przeglądarce**:
+6. **Open in a browser**:
    - `http://localhost:8080/examples/basic/index.html`
 
-Uwagi:
-- Po zmianach w JS/C3 zrób twarde odświeżenie (`Ctrl+F5`), żeby przeglądarka nie użyła cache.
-- `npm run debug` robi build + fixtures + start serwera. Jeśli build jest już zrobiony, możesz ustawić `SKIP_BUILD=1`.
+Notes:
+- After changes in JS/C3, do a hard refresh (`Ctrl+F5`) so the browser does not
+  use a cached file.
+- `npm run debug` builds, creates fixtures and starts the server. If the build
+  is already done, set `SKIP_BUILD=1`.
 
 ```mermaid
 flowchart LR
@@ -85,9 +91,9 @@ flowchart LR
     class URL out
 ```
 
-## Minimalny kod
+## Minimal code
 
-Import z katalogu głównego (zgodny z README):
+Import from the repository root (as in the README):
 
 ```js
 import { eos } from './eos.js'
@@ -105,11 +111,11 @@ vm.event('serial', e => process.stdout.write(e.msg))
 await vm.run()
 ```
 
-`engine` można pominąć — API domyślnie użyje `build/eos-forge.wasm`.
+`engine` can be omitted — the API defaults to `build/eos-forge.wasm`.
 
-## Konfiguracja
+## Configuration
 
-Minimalna konfiguracja:
+Minimal configuration:
 
 ```json
 {
@@ -127,39 +133,44 @@ Minimalna konfiguracja:
 }
 ```
 
-Ścieżki w `bios`, `vga_bios`, `kernel` i `media[].url` są rozwiązywane względem
-pliku konfiguracyjnego. Pełny schemat: [ABI.md](ABI.md#config-schema).
+Paths in `bios`, `vga_bios`, `kernel` and `media[].url` are resolved relative to
+the configuration file. Full schema: [ABI.md](ABI.md#config-schema).
 
-Gotowa konfiguracja:
+Ready-made configuration:
 
-- `examples/basic/config.json` — podstawowy przykład QEMU WASM.
+- `examples/basic/config.json` — the basic QEMU WASM example.
 
-### Odczyt plików z JS (tylko runtime, nie filesystem gościa)
+For EFI Shell, use the U-Boot UEFI path described in [FIRMWARE.md](FIRMWARE.md):
+`firmware: "uefi"` with `uefi.rom` and a FAT disk in `media`. OVMF pflash is an
+alternative compatibility path. An interactive EFI Shell prompt and a real
+command are **not yet confirmed**.
 
-`vm.fs.read()` / `vm.fs.readText()` w hoście czytają pliki **wstrzyknięte do
-filesystemu Emscriptena** przed startem (kernel, initrd, BIOS, media), a nie
-pliki z wnętrza działającego gościa:
+### Reading files from JS (runtime only, not the guest filesystem)
+
+`vm.fs.read()` / `vm.fs.readText()` in the host read files **injected into the
+Emscripten filesystem** before start (kernel, initrd, BIOS, media), not files
+from inside the running guest:
 
 ```js
 const data = await vm.fs.read('/pack/bzImage')     // Uint8Array
 const text = await vm.fs.readText('/pack/bzImage') // string
 ```
 
-Publiczny SDK udostępnia to samo jako `vm.fs.readStagedAsset()`. Metody
-`vm.fs.readdir()` i `vm.fs.getFile()` są dostępne, ale zawsze odrzucają błąd
-`ForgeUnsupportedError` — QEMU WASM nie ma ogólnego mostu do filesystemu gościa.
-Klucze `config.filesystem` (`basefs`/`baseurl`, `proxy_url`) są akceptowane przez
-walidator C3, ale backend QEMU nie implementuje 9p/virtfs; nie dają one dostępu
-do plików gościa.
+The public SDK exposes the same capability as `vm.fs.readStagedAsset()`. The
+`vm.fs.readdir()` and `vm.fs.getFile()` methods exist but always reject with
+`ForgeUnsupportedError` — QEMU WASM has no general bridge to the guest
+filesystem. The `config.filesystem` keys (`basefs`/`baseurl`, `proxy_url`) are
+accepted by the C3 validator, but the QEMU backend does not implement
+9p/virtfs; they do not grant access to guest files.
 
-Własny system JSON dla publicznego SDK twórz wg schematu `forge-system/v1`
-([`systems/schema.json`](../systems/schema.json), [dokumentacja](index.html#custom)).
+Create a custom system JSON for the public SDK using the `forge-system/v1`
+schema ([`systems/schema.json`](../systems/schema.json), [documentation](index.html#custom)).
 
-## Co powinieneś zobaczyć
+## What you should see
 
-`examples/basic/` uruchamia QEMU w trybie headless (`-nographic`), dlatego
-zamiast canvasa widzisz terminal szeregowy. Po chwili w `<pre id="terminal">`
-pojawi się log bootowania jądra, np.:
+`examples/basic/` runs QEMU headless (`-nographic`), so instead of a canvas you
+see a serial terminal. After a moment, `<pre id="terminal">` shows kernel boot
+output, for example:
 
 ```text
 [    0.000000] Linux version 6.1.0 ...
@@ -167,30 +178,31 @@ pojawi się log bootowania jądra, np.:
 Welcome to Alpine Linux / BusyBox
 ```
 
-To dowód, że gość faktycznie wystartował. (Testy integracyjne nadal sprawdzają
-komunikat `EOS FORGE BOOT OK` z `tests/fixtures/boot.asm` przez zdarzenia `serial`.)
+That is proof that the guest really booted. (Integration tests still check the
+`EOS FORGE BOOT OK` message from `tests/fixtures/boot.asm` through `serial`
+events.)
 
-## Rozwiązywanie problemów
+## Troubleshooting
 
-| Objaw | Rozwiązanie |
+| Symptom | Fix |
 | --- | --- |
-| `emcc not found` | Zainstaluj Emscripten lub ustaw `emsdk_env.sh`. |
-| `nasm not found` | Zainstaluj NASM; `boot.asm` jest assembly, nie JS. |
-| `boot.flp missing` | Uruchom `npm run fixture`. Plik jest generowany i ignorowany przez Git. |
-| Czarny ekran / brak logu | Upewnij się, że serwer wysyła COOP/COEP (`scripts/serve.py`, czyli `npm run debug:win` / `npm run debug`), a nie zwykły `python -m http.server`. W konsoli musi być `SharedArrayBuffer`. |
-| `cannot fetch .../guest/bzImage` | Uruchom `npm run qemu-assets` — buduje kernel i rootfs gościa. |
-| `qemu.wasm download error` | Uruchom `npm run qemu-assets`, aby pobrać artefakty QEMU WASM. |
-| Brak zdarzeń | Zarejestruj `vm.event(...)` przed `vm.run()`; wcześniejsze zdarzenia są buforowane w hoście. |
-| `eos.fs.read: filesystem is not available` | Klucze `filesystem` nie włączają 9p w backendzie QEMU. `vm.fs.read()` czyta tylko pliki wstrzyknięte do runtime (`/pack/...`). |
-| `ForgeUnsupportedError: vm.fs.getFile ...` | To oczekiwany rezultat: QEMU WASM nie ma generycznego dostępu do fs gościa. Użyj `vm.fs.readStagedAsset()`. |
-| `system ... is a template and cannot be started` | `freebsd.json`/`windows.json` to nieuruchamialne szablony. Skopiuj plik, dodaj własne `kernel`/`media` i usuń `"template": true`. |
-| `unknown keys are not allowed` | Publiczny schemat `forge-system/v1` jest ścisły — usuń klucze z wewnętrznego configu C3 (`qemu_wasm`, `bios`, …). |
+| `emcc not found` | Install Emscripten or source `emsdk_env.sh`. |
+| `nasm not found` | Install NASM; `boot.asm` is assembly, not JS. |
+| `boot.flp missing` | Run `npm run fixture`. The file is generated and ignored by Git. |
+| Black screen / no log | Make sure the server sends COOP/COEP (`scripts/serve.py`, i.e. `npm run debug:win` / `npm run debug`), not a plain `python -m http.server`. `SharedArrayBuffer` must be available in the console. |
+| `cannot fetch .../guest/bzImage` | Run `npm run qemu-assets` — it builds the guest kernel and rootfs. |
+| `qemu.wasm download error` | Run `npm run qemu-assets` to fetch the QEMU WASM artifacts. |
+| No events | Register `vm.event(...)` before `vm.run()`; earlier events are buffered in the host. |
+| `eos.fs.read: filesystem is not available` | `filesystem` keys do not enable 9p in the QEMU backend. `vm.fs.read()` reads only staged runtime files (`/pack/...`). |
+| `ForgeUnsupportedError: vm.fs.getFile ...` | This is the expected result: QEMU WASM has no generic guest filesystem access. Use `vm.fs.readStagedAsset()`. |
+| `system ... is a template and cannot be started` | `freebsd.json` / `windows.json` are unbootable templates. Copy the file, add your own `kernel` / `media` and remove `"template": true`. |
+| `unknown keys are not allowed` | The public `forge-system/v1` schema is strict — remove keys from the internal C3 config (`qemu_wasm`, `bios`, …). |
 
-## Dokumenty powiązane
+## Related documents
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — diagramy warstw, sekwencji i stanów.
-- [IMPLEMENTATION.md](IMPLEMENTATION.md) — co jest zaimplementowane i gdzie.
-- [ABI.md](ABI.md) — kontrakt WASM i schemat konfiguracji.
-- [index.html](index.html) — publiczna dokumentacja SDK (`Forge.create`, zdarzenia, systemy).
-- [DEPLOYMENT.md](DEPLOYMENT.md) — budowa i hosting `dist/`.
-- [LICENSES.md](LICENSES.md) — skrót licencji; kanoniczna notatka: [THIRD-PARTY.md](../THIRD-PARTY.md).
+- [ARCHITECTURE.md](ARCHITECTURE.md) — layer, sequence and state diagrams.
+- [IMPLEMENTATION.md](IMPLEMENTATION.md) — what is implemented and where.
+- [ABI.md](ABI.md) — WASM contract and configuration schemas.
+- [index.html](index.html) — public SDK documentation (`Forge.create`, events, systems).
+- [DEPLOYMENT.md](DEPLOYMENT.md) — building and hosting `dist/`.
+- [LICENSES.md](LICENSES.md) — license summary; canonical notice: [THIRD-PARTY.md](../THIRD-PARTY.md).

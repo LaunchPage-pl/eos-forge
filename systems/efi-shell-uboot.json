@@ -1,0 +1,19 @@
+{
+  "schema": "forge-system/v1",
+  "name": "efi-shell-uboot",
+  "description": "Prototype: Das U-Boot qemu-x86_64 ROM as lightweight UEFI-capable firmware booting an EFI Shell from a FAT disk.",
+  "template": true,
+  "engine": "qemu-wasm",
+  "memory": 134217728,
+  "bootOrder": "hdd",
+  "firmware": "uefi",
+  "uefi": {
+    "backend": "u-boot",
+    "rom": "../machine/firmware/u-boot-x86_64.rom"
+  },
+  "media": [
+    { "type": "hda", "url": "../machine/firmware/efi-superfloppy.img" }
+  ],
+  "display": { "width": 1024, "height": 768, "depth": 32 },
+  "notes": "Prototype / not staged. Requires u-boot-x86_64.rom built by scripts/build-u-boot-firmware.sh. Boots a FAT disk containing EFI/BOOT/BOOTX64.EFI (UEFI Shell). U-Boot EFI loader support is expected from qemu-x86_64_defconfig but GOP/EFI app compatibility on this qemu-wasm build must be verified."
+}

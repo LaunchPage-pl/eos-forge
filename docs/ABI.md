@@ -135,15 +135,19 @@ not fail validation. The optional `comment` string is explicitly accepted for
 human notes in example configs and produces no warning.
 
 The public `forge-system/v1` schema is stricter: unknown keys are rejected,
-URLs must be HTTPS (loopback HTTP allowed), `firmware` is limited to `bios`,
-and resource downloads are size-bounded.
+URLs must be HTTPS (loopback HTTP allowed), `firmware` accepts `bios` or
+`uefi`, and resource downloads are size-bounded.
 
 ### Firmware selection
 
 `firmware` accepts `auto` (default) or `bios`, both of which select the
-SeaBIOS-compatible path. The value `uefi` requires `ovmf_code` and `ovmf_vars`
-paths pointing to QEMU pc-bios images; without them validation fails with an
-explicit error.
+SeaBIOS-compatible path. The value `uefi` accepts either a `uefi_rom` path
+(Das U-Boot ROM, the default firmware for EFI Shell, passed to QEMU with
+`-bios`) or the `ovmf_code` + `ovmf_vars` pair pointing to QEMU pc-bios images
+(loaded as pflash). Without one of these forms validation fails with an
+explicit error. OVMF remains an alternative compatibility path. An interactive
+EFI Shell prompt and a real command are not yet confirmed; see
+[FIRMWARE.md](FIRMWARE.md).
 
 ### Filesystem bridge (9p) — validator only
 

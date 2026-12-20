@@ -91,6 +91,8 @@ fi
 
 cp docs/index.html "$DIST/docs/index.html"
 cp docs/DEPLOYMENT.md "$DIST/docs/DEPLOYMENT.md"
+cp docs/FIRMWARE.md "$DIST/docs/FIRMWARE.md"
+cp docs/LICENSES.md "$DIST/docs/LICENSES.md"
 
 echo "== example pages =="
 mkdir -p "$DIST/examples/forge"

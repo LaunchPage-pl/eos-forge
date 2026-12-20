@@ -25,6 +25,24 @@ const ASSET_LIMITS = Object.freeze({
 	media: 512 * 1024 * 1024,
 });
 
+// US QWERTY characters for PC/XT set 1 make codes: [unshifted, shifted].
+// Used only by keyboard_send_scancodes(); text input bypasses this table.
+const XT_SET1_KEYS = Object.freeze({
+	0x01: ['\x1b', '\x1b'], 0x02: ['1', '!'], 0x03: ['2', '@'], 0x04: ['3', '#'],
+	0x05: ['4', '$'], 0x06: ['5', '%'], 0x07: ['6', '^'], 0x08: ['7', '&'],
+	0x09: ['8', '*'], 0x0a: ['9', '('], 0x0b: ['0', ')'], 0x0c: ['-', '_'],
+	0x0d: ['=', '+'], 0x0e: ['\b', '\b'], 0x0f: ['\t', '\t'], 0x10: ['q', 'Q'],
+	0x11: ['w', 'W'], 0x12: ['e', 'E'], 0x13: ['r', 'R'], 0x14: ['t', 'T'],
+	0x15: ['y', 'Y'], 0x16: ['u', 'U'], 0x17: ['i', 'I'], 0x18: ['o', 'O'],
+	0x19: ['p', 'P'], 0x1a: ['[', '{'], 0x1b: [']', '}'], 0x1c: ['\r', '\r'],
+	0x1e: ['a', 'A'], 0x1f: ['s', 'S'], 0x20: ['d', 'D'], 0x21: ['f', 'F'],
+	0x22: ['g', 'G'], 0x23: ['h', 'H'], 0x24: ['j', 'J'], 0x25: ['k', 'K'],
+	0x26: ['l', 'L'], 0x27: [';', ':'], 0x28: ["'", '"'], 0x29: ['`', '~'],
+	0x2b: ['\\', '|'], 0x2c: ['z', 'Z'], 0x2d: ['x', 'X'], 0x2e: ['c', 'C'],
+	0x2f: ['v', 'V'], 0x30: ['b', 'B'], 0x31: ['n', 'N'], 0x32: ['m', 'M'],
+	0x33: [',', '<'], 0x34: ['.', '>'], 0x35: ['/', '?'], 0x39: [' ', ' '],
+});
+
 function joinPath(dir, name) {
 	return `${dir.replace(/\/$/, '')}/${name.replace(/^\//, '')}`;
 }
@@ -36,6 +54,7 @@ export default class QemuMachine {
 		this.ready = false;
 		this._listeners = new Map();
 		this._running = false;
+		this._pty = null;
 	}
 
 	add_listener(name, fn) {
@@ -106,9 +125,14 @@ export default class QemuMachine {
 		}
 	}
 
-	// Minimal stand-in for xterm-pty. QEMU writes the guest console to fd 1,
-	// which Emscripten's TTY forwards to PTY.write(); we turn those bytes into
-	// EOS serial events. There is no interactive input in this example.
+	// Minimal stand-in for xterm-pty's slave side. QEMU writes guest console
+	// output to fd 1 -> PTY.write(); we turn those bytes into EOS serial events.
+	// For input, QEMU's TTY reads fd 0 -> PTY.read(length) and waits for
+	// PTY.onReadable() when the queue is empty. keyboard_send_text() and
+	// keyboard_send_scancodes() fill that queue, so host input reaches the
+	// guest through the same stdin path QEMU already uses for -serial stdio.
+	// The readable getter stays false while the queue is empty, so poll() does
+	// not spin. Complexity: O(1) per enqueue, O(k) per read of k bytes.
 	_makePty() {
 		const termios = {
 			iflag: 0,
@@ -118,10 +142,16 @@ export default class QemuMachine {
 			cc: new Array(32).fill(0),
 		};
 		const noHandler = () => ({ dispose() {} });
-		return {
-			readable: false,
+		const input = [];
+		const readableHandlers = new Set();
+		const pty = {
+			get readable() { return input.length > 0; },
 			writable: true,
-			read: () => new Uint8Array(0),
+			read: (length) => {
+				const limit = length === undefined ? input.length : Math.min(input.length, Math.floor(length));
+				if (!(limit > 0)) return new Uint8Array(0);
+				return Uint8Array.from(input.splice(0, limit));
+			},
 			write: (bytes) => {
 				for (const byte of bytes) this._emit('serial0-output-byte', byte & 0xff);
 			},
@@ -134,9 +164,28 @@ export default class QemuMachine {
 				if (name === 'TIOCGWINSZ') return [24, 80, 0, 0];
 				return 0;
 			},
-			onReadable: noHandler,
+			onReadable: (handler) => {
+				readableHandlers.add(handler);
+				return { dispose: () => readableHandlers.delete(handler) };
+			},
 			onSignal: noHandler,
 		};
+		this._pty = pty;
+		this._input = input;
+		this._readableHandlers = readableHandlers;
+		return pty;
+	}
+
+	// Queue raw serial bytes for the guest and wake QEMU's pending stdin read.
+	// Complexity: O(n) for n queued bytes (array growth), plus O(h) handlers.
+	_enqueueSerialInput(bytes) {
+		if (!this._pty) this._makePty();
+		if (!bytes.length) return 0;
+		for (const byte of bytes) this._input.push(byte & 0xff);
+		for (const handler of [...this._readableHandlers]) {
+			try { handler(); } catch (e) { console.error('[qemu-wasm-module] readable handler error', e); }
+		}
+		return bytes.length;
 	}
 
 	// Emscripten's SDL2 port renders into Module.canvas. The C3 host wraps a
@@ -175,7 +224,14 @@ export default class QemuMachine {
 			args.push('-nographic');
 		}
 
-		if (o.ovmf_code?.url) {
+		if (o.uefi_rom?.url) {
+			// ROM-style UEFI firmware (e.g. Das U-Boot qemu-x86_64 bare mode).
+			// Loaded via -bios like SeaBIOS, but without SeaBIOS pc-bios ROMs.
+			await this._fetch(o.uefi_rom.url, joinPath(PACK_DIR, 'uefi-rom.bin'), files, {
+				maxBytes: ASSET_LIMITS.firmware,
+			});
+			args.push('-bios', joinPath(PACK_DIR, 'uefi-rom.bin'));
+		} else if (o.ovmf_code?.url) {
 			await this._fetch(o.ovmf_code.url, joinPath(PACK_DIR, 'OVMF_CODE.fd'), files, {
 				maxBytes: ASSET_LIMITS.firmware,
 			});
@@ -238,7 +294,17 @@ export default class QemuMachine {
 			if (media.type === 'hda' || media.type === 'hdb') {
 				const file = joinPath(PACK_DIR, `${media.type}.img`);
 				await this._fetch(media.url, file, files, limits);
-				args.push('-drive', `if=virtio,format=raw,file=${file}`);
+				const iface = media.interface === 'ide' ? 'ide' : 'virtio';
+				const index = media.type === 'hda' ? 0 : 1;
+				if (iface === 'ide') {
+					args.push('-drive', `if=ide,index=${index},media=disk,format=raw,file=${file}`);
+				} else if (media.transport === 'modern') {
+					const id = `hd${index}`;
+					args.push('-drive', `if=none,id=${id},media=disk,format=raw,file=${file}`);
+					args.push('-device', `virtio-blk-pci,drive=${id},disable-legacy=on,disable-modern=off`);
+				} else {
+					args.push('-drive', `if=virtio,format=raw,file=${file}`);
+				}
 			} else if (media.type === 'cdrom') {
 				const file = joinPath(PACK_DIR, 'cdrom.iso');
 				await this._fetch(media.url, file, files, limits);
@@ -302,7 +368,7 @@ export default class QemuMachine {
 			// (extensionless) when this is unset, which 404s on static hosts.
 			// Always give it the absolute, SDK-owned URL of the main module.
 			mainScriptUrlOrBlob: jsUrl,
-			pty: this._makePty(),
+			pty: this._pty || this._makePty(),
 			locateFile: (name) => {
 				if (name.endsWith('.wasm')) return wasmUrl;
 				// The Emscripten pthread worker is a separately distributed
@@ -400,15 +466,40 @@ export default class QemuMachine {
 		} catch (_) { /* ignore */ }
 		this.module = null;
 		this.ready = false;
+		this._pty = null;
+		this._input = null;
+		this._readableHandlers = null;
+		this._scancodeShift = false;
 	}
 
-	keyboard_send_scancodes(_codes) {
-		// The upstream headless build has no SDL/console input bridge.
-		return;
+	// Send text to the guest serial console (COM1). The text is UTF-8 encoded
+	// and queued as-is; callers drive Enter with '\r'. Complexity: O(n).
+	keyboard_send_text(text) {
+		if (text === undefined || text === null) return 0;
+		return this._enqueueSerialInput(new TextEncoder().encode(String(text)));
 	}
 
-	keyboard_send_text(_text) {
-		return;
+	// Translate PC/XT set 1 make codes (plus the 0xe0 extended prefix) from the
+	// legacy host keyboard API into serial characters. Key-up codes only
+	// release Shift; arrows and function keys have no serial representation
+	// and are ignored. Complexity: O(c) for c codes.
+	keyboard_send_scancodes(codes) {
+		if (!Array.isArray(codes) && !ArrayBuffer.isView(codes)) return 0;
+		let shift = Boolean(this._scancodeShift);
+		let extended = false;
+		let text = '';
+		for (const raw of codes) {
+			const code = Number(raw) & 0xff;
+			if (code === 0xe0 && !extended) { extended = true; continue; }
+			if (extended) { extended = false; continue; }
+			const base = code & 0x7f;
+			if (base === 0x2a || base === 0x36) { shift = (code & 0x80) === 0; continue; }
+			if (code & 0x80) continue;
+			const pair = XT_SET1_KEYS[code];
+			if (pair) text += shift ? pair[1] : pair[0];
+		}
+		this._scancodeShift = shift;
+		return this._enqueueSerialInput(new TextEncoder().encode(text));
 	}
 
 	read_file(path) {

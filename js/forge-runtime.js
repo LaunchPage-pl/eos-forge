@@ -232,16 +232,54 @@ function createForge(entryUrl) {
 		if (raw.cmdline !== undefined) stringField(errors, raw.cmdline, 'cmdline', { max: 4096, allowEmpty: true });
 		if (raw.kernel !== undefined) stringField(errors, raw.kernel, 'kernel', { max: 2048 });
 		if (raw.initrd !== undefined) stringField(errors, raw.initrd, 'initrd', { max: 2048 });
+
+		// UEFI firmware can be provided either as a ROM-style image (e.g. U-Boot,
+		// loaded via -bios) or as an OVMF pflash pair. Legacy top-level ovmfCode/
+		// ovmfVars are accepted as aliases for OVMF pflash.
+		let uefi = null;
+		if (raw.uefi !== undefined) {
+			if (!isPlainObject(raw.uefi)) {
+				errors.push("'uefi' must be an object");
+			} else {
+				const extras = Object.keys(raw.uefi).filter((key) => !['backend', 'rom', 'code', 'vars'].includes(key));
+				if (extras.length) errors.push(`'uefi' has unknown keys: ${extras.join(', ')}`);
+				if (raw.uefi.backend !== undefined && !['u-boot', 'ovmf'].includes(raw.uefi.backend)) {
+					errors.push("'uefi.backend' must be 'u-boot' or 'ovmf'");
+				}
+				if (raw.uefi.rom !== undefined) stringField(errors, raw.uefi.rom, 'uefi.rom', { max: 2048 });
+				if (raw.uefi.code !== undefined) stringField(errors, raw.uefi.code, 'uefi.code', { max: 2048 });
+				if (raw.uefi.vars !== undefined) stringField(errors, raw.uefi.vars, 'uefi.vars', { max: 2048 });
+				uefi = {
+					backend: raw.uefi.backend,
+					rom: raw.uefi.rom,
+					code: raw.uefi.code,
+					vars: raw.uefi.vars,
+				};
+			}
+		}
+
+		// Back-compat aliases.
 		if (raw.ovmfCode !== undefined) stringField(errors, raw.ovmfCode, 'ovmfCode', { max: 2048 });
 		if (raw.ovmfVars !== undefined) stringField(errors, raw.ovmfVars, 'ovmfVars', { max: 2048 });
-		if (raw.firmware === 'uefi' && typeof raw.ovmfCode !== 'string') {
-			errors.push("'ovmfCode' is required when 'firmware' is 'uefi'");
+		const ovmfCode = uefi?.code || raw.ovmfCode;
+		const ovmfVars = uefi?.vars || raw.ovmfVars;
+		const uefiRom = uefi?.rom;
+
+		if (raw.firmware === 'uefi') {
+			const hasRom = typeof uefiRom === 'string';
+			const hasOvmf = typeof ovmfCode === 'string' && typeof ovmfVars === 'string';
+			if (!hasRom && !hasOvmf) {
+				errors.push("'firmware' 'uefi' requires either 'uefi.rom' (U-Boot/ROM firmware) or OVMF pflash ('uefi.code'+'uefi.vars' or 'ovmfCode'+'ovmfVars')");
+			}
+			if (uefiRom !== undefined && (ovmfCode !== undefined || ovmfVars !== undefined)) {
+				errors.push("use either 'uefi.rom' or OVMF pflash fields, not both");
+			}
+			if ((typeof ovmfCode === 'string') !== (typeof ovmfVars === 'string')) {
+				errors.push("OVMF pflash requires both code and vars");
+			}
 		}
-		if (raw.firmware === 'uefi' && typeof raw.ovmfVars !== 'string') {
-			errors.push("'ovmfVars' is required when 'firmware' is 'uefi'");
-		}
-		if (raw.firmware !== 'uefi' && (raw.ovmfCode !== undefined || raw.ovmfVars !== undefined)) {
-			errors.push("'ovmfCode'/'ovmfVars' require 'firmware' to be 'uefi'");
+		if (raw.firmware !== 'uefi' && (uefi !== null || raw.ovmfCode !== undefined || raw.ovmfVars !== undefined)) {
+			errors.push("UEFI firmware fields require 'firmware' to be 'uefi'");
 		}
 
 		const media = [];
@@ -256,15 +294,23 @@ function createForge(entryUrl) {
 						errors.push(`media[${index}] must be an object`);
 						return;
 					}
-					const extra = Object.keys(entry).filter((key) => !['type', 'url', 'async'].includes(key));
+					const extra = Object.keys(entry).filter((key) => !['type', 'url', 'async', 'interface', 'transport'].includes(key));
 					if (extra.length) errors.push(`media[${index}] has unknown keys: ${extra.join(', ')}`);
 					if (!MEDIA_TYPES.includes(entry.type)) errors.push(`media[${index}].type is unsupported`);
 					stringField(errors, entry.url, `media[${index}].url`, { required: true });
 					if (entry.async !== undefined && typeof entry.async !== 'boolean') {
 						errors.push(`media[${index}].async must be a boolean`);
 					}
+					if (entry.interface !== undefined && !['virtio', 'ide'].includes(entry.interface)) {
+						errors.push(`media[${index}].interface must be 'virtio' or 'ide'`);
+					}
+					if (entry.transport !== undefined && !['transitional', 'modern'].includes(entry.transport)) {
+						errors.push(`media[${index}].transport must be 'transitional' or 'modern'`);
+					}
 					if (typeof entry.url === 'string') media.push({
 						type: entry.type, url: entry.url, async: Boolean(entry.async),
+						interface: entry.interface || 'virtio',
+						transport: entry.transport || 'transitional',
 					});
 				});
 			}
@@ -288,7 +334,7 @@ function createForge(entryUrl) {
 
 		const allowed = [
 			'schema', 'name', 'description', 'notes', 'engine', 'memory', 'template',
-			'bootOrder', 'firmware', 'cmdline', 'kernel', 'initrd', 'ovmfCode', 'ovmfVars', 'media', 'display',
+			'bootOrder', 'firmware', 'uefi', 'cmdline', 'kernel', 'initrd', 'ovmfCode', 'ovmfVars', 'media', 'display',
 		];
 		const extraKeys = Object.keys(raw).filter((key) => !allowed.includes(key));
 		if (extraKeys.length) {
@@ -304,7 +350,7 @@ function createForge(entryUrl) {
 		// Validate URL syntax here as well so bad configs fail before download.
 		for (const [label, spec] of [
 			['kernel', raw.kernel], ['initrd', raw.initrd],
-			['ovmfCode', raw.ovmfCode], ['ovmfVars', raw.ovmfVars],
+			['uefi.rom', uefi?.rom], ['uefi.code', ovmfCode], ['uefi.vars', ovmfVars],
 			...media.map((entry, i) => [`media[${i}].url`, entry.url]),
 		]) {
 			if (typeof spec !== 'string') continue;
@@ -329,11 +375,17 @@ function createForge(entryUrl) {
 				template: Boolean(raw.template),
 				bootOrder: raw.bootOrder || 'auto',
 				firmware: raw.firmware || 'bios',
+				uefi: raw.firmware === 'uefi' ? {
+					backend: uefi?.backend || (typeof uefiRom === 'string' ? 'u-boot' : 'ovmf'),
+					rom: uefiRom,
+					code: ovmfCode,
+					vars: ovmfVars,
+				} : undefined,
 				cmdline: raw.cmdline || '',
 				kernel: raw.kernel,
 				initrd: raw.initrd,
-				ovmfCode: raw.ovmfCode,
-				ovmfVars: raw.ovmfVars,
+				ovmfCode,
+				ovmfVars,
 				media,
 				display,
 			},
@@ -360,16 +412,30 @@ function createForge(entryUrl) {
 			display: { ...system.display, backend: 'sdl' },
 			media: system.media.map((entry) => ({
 				type: entry.type, url: resolve(entry.url), async: entry.async,
+				interface: entry.interface || 'virtio',
+				transport: entry.transport || 'transitional',
 			})),
 		};
-		if (system.firmware !== 'uefi') {
+		if (system.firmware === 'uefi') {
+			// UEFI can be provided as a ROM-style firmware (e.g. Das U-Boot, loaded
+			// via -bios) or as an OVMF pflash pair. ROM mode is preferred for
+			// lightweight EFI shell/boot scenarios.
+			if (system.uefi?.rom) {
+				config.uefi_rom = resolve(system.uefi.rom);
+				config.uefi_backend = system.uefi.backend || 'u-boot';
+				// Expose VGA BIOS/option ROMs; U-Boot on QEMU x86 may use stdvga.
+				config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
+			} else {
+				config.uefi_backend = system.uefi?.backend || 'ovmf';
+				if (system.ovmfCode) config.ovmf_code = resolve(system.ovmfCode);
+				if (system.ovmfVars) config.ovmf_vars = resolve(system.ovmfVars);
+				// OVMF uses its own GOP/VGA drivers; stdvga ROM is still exposed.
+				config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
+			}
+		} else {
 			config.bios = new URL('pc-bios/bios-256k.bin', machine).href;
+			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
 		}
-		// VGA BIOS is needed by stdvga. For UEFI we load it as an option ROM
-		// (no SeaBIOS system BIOS).
-		config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
-		if (system.ovmfCode) config.ovmf_code = resolve(system.ovmfCode);
-		if (system.ovmfVars) config.ovmf_vars = resolve(system.ovmfVars);
 		if (system.kernel) config.kernel = resolve(system.kernel);
 		if (system.initrd) config.initrd = resolve(system.initrd);
 		if (system.cmdline) config.cmdline = system.cmdline;

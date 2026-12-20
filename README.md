@@ -119,7 +119,7 @@ flowchart TB
     JS <--> HOST
 ```
 
-Docelowe uruchamianie:
+Target usage:
 ```js
 import { eos } from './eos.js'
 
@@ -148,16 +148,16 @@ vm.event("serial", e => {
 await vm.run();
 ```
 
-### Wizja (niezaimplementowana w v0.1)
+### Vision (not implemented in v0.1)
 
-Poniższy diagram pokazuje docelowy scenariusz z systemem Windows. **Nie opisuje
-bieżącego stanu repo** — v0.1 uruchamia wyłącznie QEMU WASM z generowanym
-gościem Linux/BusyBox i pokazuje jego konsolę szeregową.
+The diagram below shows a target scenario with a Windows system. **It does not
+describe the current state of the repository** — v0.1 boots only QEMU WASM with
+a generated Linux/BusyBox guest and shows its serial console.
 
 ```mermaid
 
 flowchart TB
-    USER["Użytkownik / Deweloper"]
+    USER["User / Developer"]
     JS["eos.js - JavaScript SDK"]
     CFG["system.json"]
     ENGINE["eos-forge.wasm"]
@@ -167,7 +167,7 @@ flowchart TB
         MMU["MMU / Memory Manager"]
         IRQ["Interrupt Controller"]
         CLOCK["Timers / RTC"]
-        BIOS["BIOS / UEFI Firmware (OVMF / SeaBIOS)"]
+        BIOS["BIOS / UEFI Firmware (Das U-Boot / SeaBIOS)"]
 
         subgraph DEVICES["Virtual Hardware"]
             GPU["VGA / Display Adapter"]
@@ -202,50 +202,50 @@ flowchart TB
     GPU <--> DESKTOP
 ```
 
-## Architektura implementacji (v0.1)
+## Implementation architecture (v0.1)
 
-Pierwsza działająca wersja jest gotowa. Rdzeń C3 kompiluje się do WASM
-(`build/eos-forge.wasm`, domyślna ścieżka API), a publicznym punktem wejścia JS
-jest `./eos.js` (cienki re-eksport implementacji z `./js/eos.js`, ustawiony też
-jako `main` w `package.json`). Prawdziwą wirtualizację x86_64 zapewnia QEMU
-skompilowany do WebAssembly
-(`https://github.com/ktock/qemu-wasm`) — bez własnego emulatora.
+The first working version is ready. The C3 core compiles to WASM
+(`build/eos-forge.wasm`, the default API path), and the public JavaScript entry
+point is `./eos.js` (a thin re-export of the implementation in `./js/eos.js`,
+also set as `main` in `package.json`). Real x86_64 virtualization is provided by
+QEMU compiled to WebAssembly
+(`https://github.com/ktock/qemu-wasm`) — not by a custom emulator.
 
 ```mermaid
 flowchart LR
-    subgraph USER["Użytkownik"]
-        APP["Aplikacja / CLI"]
-        BROWSER["Przeglądarka"]
+    subgraph USER["User"]
+        APP["Application / CLI"]
+        BROWSER["Browser"]
     end
 
     subgraph HOST["Host API — JavaScript"]
         API["eos.js<br/>load / event / run"]
-        QADAPTER["qemu-backend.js<br/>adapter vtable QEMU"]
-        TERM["pre#terminal<br/>wyjście szeregowe"]
+        QADAPTER["qemu-backend.js<br/>QEMU vtable adapter"]
+        TERM["pre#terminal<br/>serial output"]
     end
 
     subgraph CORE["Core — C3 / WASM"]
-        ABI["api.c3<br/>eksporty C"]
-        CONFIG["config.c3<br/>walidacja JSON"]
-        MACHINE["machine.c3<br/>cykl życia"]
-        BACKEND["backend.c3<br/>rejestr backendów"]
-        EVENTS["events.c3<br/>kolejka zdarzeń"]
+        ABI["api.c3<br/>C exports"]
+        CONFIG["config.c3<br/>JSON validation"]
+        MACHINE["machine.c3<br/>lifecycle"]
+        BACKEND["backend.c3<br/>backend registry"]
+        EVENTS["events.c3<br/>event queue"]
     end
 
-    subgraph EMU["QEMU WASM — zależność vendored"]
+    subgraph EMU["QEMU WASM — vendored dependency"]
         QWASM["qemu-system-x86_64.wasm"]
         QJS["qemu-system-x86_64.js"]
         BIOS["SeaBIOS / VGABIOS"]
     end
 
-    subgraph GUEST["Gość"]
+    subgraph GUEST["Guest"]
         KERNEL["Kernel / OS"]
-        DISK["Obraz dysku (raw, ISO)"]
+        DISK["Disk image (raw, ISO)"]
     end
 
     APP --> API
     BROWSER --> API
-    API -->|"walidacja i maszyna"| ABI
+    API -->|"validation and machine"| ABI
     ABI --> CONFIG
     ABI --> MACHINE
     MACHINE --> BACKEND
@@ -259,7 +259,7 @@ flowchart LR
     DISK --> QWASM
     TERM --> API
     EVENTS -. "eos_event_pop()" .-> API
-    API -. "callbacki zdarzeń" .-> APP
+    API -. "event callbacks" .-> APP
 
     classDef core fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef host fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
@@ -274,34 +274,34 @@ flowchart LR
     class APP,BROWSER user
 ```
 
-### Przepływ wywołania
+### Call flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant App as Aplikacja
+    participant App as Application
     participant Host as eos.js
     participant Core as C3 / WASM
     participant QEMU as QEMU WASM
-    participant Guest as Gość
+    participant Guest as Guest
 
     App->>Host: eos.load(config, engine)
     Host->>Core: validate + create
-    Core-->>Host: handle i zdarzenia
+    Core-->>Host: handle and events
     App->>Host: vm.event(name, callback)
     App->>Host: vm.run()
     Host->>Core: set_backend + start
     Host->>QEMU: qemu-system-x86_64.wasm + options
     QEMU-->>Host: emulator ready
-    QEMU->>Guest: boot kernel / obraz dysku / ISO
-    Guest-->>QEMU: bajt na COM1
+    QEMU->>Guest: boot kernel / disk image / ISO
+    Guest-->>QEMU: byte on COM1
     QEMU-->>Host: serial output byte
     Host->>Core: eos_event_emit(SERIAL, ...)
     Core-->>Host: eos_event_pop()
-    Host-->>App: callback event("serial")
+    Host-->>App: event("serial") callback
 ```
 
-### Cykl życia maszyny
+### Machine lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -312,54 +312,61 @@ stateDiagram-v2
     RUNNING --> STOPPED: stop
     PAUSED --> STOPPED: stop
     STOPPED --> RUNNING: run
-    READY --> ERROR: błąd startu
-    RUNNING --> ERROR: błąd backendu
+    READY --> ERROR: startup error
+    RUNNING --> ERROR: backend error
     ERROR --> STOPPED: stop
     STOPPED --> [*]: destroy
     READY --> [*]: destroy
 ```
 
-### Filesystem i firmware
+### Filesystem and firmware
 
-- `vm.fs.read(path)` oraz `vm.fs.readText(path)` czytają pliki wstrzyknięte do
-  filesystemu Emscriptena (kernel, initrd, rootfs, BIOS) — backend nie używa
-  virtfs/9p. Publiczny SDK udostępnia to jako `vm.fs.readStagedAsset()`.
-- `vm.fs.readdir()` i `vm.fs.getFile()` w publicznym SDK są dostępne, ale
-  zawsze odrzucają `ForgeUnsupportedError`: QEMU WASM nie ma ogólnego mostu do
-  filesystemu gościa. Wyniki nie są symulowane.
-- `config.filesystem` jest akceptowany przez walidator C3 (`basefs` + `baseurl`
-  albo `proxy_url`), ale backend QEMU nie implementuje 9p i ładuje media z
-  rozwiązanych adresów URL.
-- `config.firmware` przyjmuje `auto`/`bios`/`uefi`. Przykład używa SeaBIOS;
-  UEFI nie jest zaimplementowany w adapterze QEMU, a publiczny schemat
-  `forge-system/v1` odrzuca wartość inną niż `bios`.
+- `vm.fs.read(path)` and `vm.fs.readText(path)` read files injected into the
+  Emscripten filesystem (kernel, initrd, rootfs, BIOS); the backend does not use
+  virtfs/9p. The public SDK exposes this as `vm.fs.readStagedAsset()`.
+- `vm.fs.readdir()` and `vm.fs.getFile()` in the public SDK exist but always
+  reject with `ForgeUnsupportedError`: QEMU WASM has no general bridge to the
+  guest filesystem. Results are not simulated.
+- `config.filesystem` is accepted by the C3 validator (`basefs` + `baseurl` or
+  `proxy_url`), but the QEMU backend does not implement 9p and loads media from
+  resolved URLs.
+- `config.firmware` accepts `auto`, `bios` and `uefi`. For EFI Shell, Das U-Boot
+  is the default UEFI firmware: `uefi` with `uefi.rom` loads the U-Boot ROM
+  through `-bios`. OVMF pflash (`uefi.backend: "ovmf"` or the legacy
+  `ovmfCode` + `ovmfVars` pair) remains an alternative compatibility path. The
+  public `forge-system/v1` schema accepts both forms. An interactive EFI Shell
+  prompt and a real command are **not yet confirmed**; see
+  [docs/FIRMWARE.md](docs/FIRMWARE.md).
 
-### Szybki start
+### Quick start
 
 ```bash
-npm run qemu-assets  # QEMU WASM + guest (wymaga Docker + sieć)
+npm run qemu-assets  # one time: QEMU WASM + guest (requires Docker + network)
 npm run build        # C3 → WASM
-npm test             # C3 + host + build dist + testy SDK
-npm run build:dist   # statyczna dystrybucja Forge w dist/
-npm run serve:dist   # lokalny serwer dist/ (COOP/COEP, MIME WASM)
-npm run debug        # serwer HTTP z nagłówkami COOP/COEP (WSL/Git Bash)
-npm run debug:win    # to samo z PowerShella na Windowsie
+npm test             # C3 + host + dist build + SDK tests
+npm run build:dist   # static Forge distribution in dist/
+npm run serve:dist   # local dist/ server (COOP/COEP, WASM MIME type)
+npm run debug        # HTTP server with COOP/COEP headers (WSL/Git Bash)
+npm run debug:win    # the same from PowerShell on Windows
 ```
 
-Szczegółowa instrukcja uruchomienia na Windowsie (WSL + Git Bash): [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#jak-odpalić-na-windowsie-wsl--git-bash).
+Detailed Windows instructions (WSL + Git Bash):
+[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#how-to-run-on-windows-wsl--git-bash).
 
-Przykład pod `http://127.0.0.1:8080/examples/basic/index.html` uruchamia x86_64 gościa z backendem QEMU WASM (wymaga `npm run qemu-assets`).
+The example at `http://127.0.0.1:8080/examples/basic/index.html` boots an x86_64
+guest with the QEMU WASM backend (requires `npm run qemu-assets`).
 
-### Dokumentacja
+### Documentation
 
-| Dokument | Zawartość |
+| Document | Contents |
 | --- | --- |
-| [docs/index.html](docs/index.html) | Publiczna dokumentacja SDK (EN): `Forge.create`, zdarzenia, systemy, ograniczenia. |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Build `dist/`, HTTPS, CORS, COOP/COEP, MIME `.wasm`. |
-| [THIRD-PARTY.md](THIRD-PARTY.md) | Kanoniczna notatka licencyjna: QEMU GPLv2, konflikt z GPLv3, źródła. |
-| [docs/README.md](docs/README.md) | Indeks dokumentacji. |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architektura, diagramy warstw, sekwencji i stanów. |
-| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build, testy, debug i rozwiązywanie problemów. |
-| [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | Zakres wersji v0.1 i struktura repo. |
-| [docs/ABI.md](docs/ABI.md) | Kontrakt WASM, zdarzenia i schematy konfiguracji. |
-| [docs/LICENSES.md](docs/LICENSES.md) | Skrót licencji (kanoniczny: `THIRD-PARTY.md`). |
+| [docs/index.html](docs/index.html) | Public SDK documentation (EN): `Forge.create`, events, systems, limitations. |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Building `dist/`, HTTPS, CORS, COOP/COEP, `.wasm` MIME type. |
+| [THIRD-PARTY.md](THIRD-PARTY.md) | Canonical licensing notice: QEMU GPLv2, GPLv3 conflict, sources. |
+| [docs/README.md](docs/README.md) | Documentation index. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, layer/sequence/state diagrams. |
+| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build, tests, debug and troubleshooting. |
+| [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | v0.1 scope and repository layout. |
+| [docs/ABI.md](docs/ABI.md) | WASM contract, events and configuration schemas. |
+| [docs/LICENSES.md](docs/LICENSES.md) | License summary (canonical notice: `THIRD-PARTY.md`). |
+| [docs/FIRMWARE.md](docs/FIRMWARE.md) | BIOS/UEFI, Das U-Boot, OVMF, FAT disk with EFI Shell, verification status. |

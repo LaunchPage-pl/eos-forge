@@ -1,32 +1,34 @@
-# Dokumentacja Forge / EOS Forge
+# Forge / EOS Forge documentation
 
-Forge to statyczny SDK do wirtualizacji w przeglądarce. Poniższe dokumenty
-opisują zarówno publiczny SDK, jak i wewnętrzny rdzeń EOS Forge.
+Forge is a static SDK for browser virtualization. The documents below cover both
+the public SDK and the internal EOS Forge core.
 
 ```mermaid
 flowchart TB
-    INDEX["Dokumentacja"] --> SITE["index.html<br/>publiczna dokumentacja SDK (EN)"]
-    INDEX --> DEPLOY["DEPLOYMENT.md<br/>build i hosting statyczny"]
-    INDEX --> THIRD["../THIRD-PARTY.md<br/>licencje QEMU i źródła"]
-    INDEX --> ARCH["ARCHITECTURE.md<br/>warstwy, sekwencje, stany"]
-    INDEX --> START["GETTING_STARTED.md<br/>build, test, debug"]
-    INDEX --> IMPL["IMPLEMENTATION.md<br/>zakres wersji v0.1"]
-    INDEX --> ABI["ABI.md<br/>WASM, zdarzenia, config"]
-    INDEX --> LIC["LICENSES.md<br/>skrót licencji (wskaźnik)"]
+    INDEX["Documentation"] --> SITE["index.html<br/>public SDK docs (EN)"]
+    INDEX --> DEPLOY["DEPLOYMENT.md<br/>build and static hosting"]
+    INDEX --> THIRD["../THIRD-PARTY.md<br/>QEMU licenses and sources"]
+    INDEX --> ARCH["ARCHITECTURE.md<br/>layers, sequences, states"]
+    INDEX --> START["GETTING_STARTED.md<br/>build, tests, debug"]
+    INDEX --> IMPL["IMPLEMENTATION.md<br/>v0.1 scope"]
+    INDEX --> ABI["ABI.md<br/>WASM, events, config"]
+    INDEX --> FW["FIRMWARE.md<br/>BIOS/UEFI, Das U-Boot, OVMF, FAT/EFI Shell"]
+    INDEX --> LIC["LICENSES.md<br/>license summary (pointer)"]
 
     classDef doc fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
     class INDEX doc
-    class SITE,DEPLOY,THIRD,ARCH,START,IMPL,ABI,LIC doc
+    class SITE,DEPLOY,THIRD,ARCH,START,IMPL,ABI,FW,LIC doc
 ```
 
-| Dokument | Zawartość |
+| Document | Contents |
 | --- | --- |
-| [../examples/forge/](../examples/forge/README.md) | Działające przykłady: ES module i klasyczny `<script>` z publicznym SDK. |
-| [index.html](index.html) | Publiczna dokumentacja Forge: API `window.Forge`, systemy JSON, ograniczenia. |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | Budowa `dist/`, nagłówki HTTP, CORS/COOP/COEP, HTTPS. |
-| [../THIRD-PARTY.md](../THIRD-PARTY.md) | Kanoniczna notatka licencyjna: QEMU GPLv2, konflikt z GPLv3, dostępność źródeł. |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Architektura C3 core ↔ JS host ↔ QEMU WASM ↔ gość, diagramy Mermaid. |
-| [GETTING_STARTED.md](GETTING_STARTED.md) | Build, testy, przykład przeglądarkowy, troubleshooting. |
-| [IMPLEMENTATION.md](IMPLEMENTATION.md) | Status implementacji, struktura katalogów, ograniczenia. |
-| [ABI.md](ABI.md) | Eksporty WASM, kody zdarzeń, vtable backendu, schematy JSON. |
-| [LICENSES.md](LICENSES.md) | Skrócony przewodnik licencyjny (kanoniczny: `THIRD-PARTY.md`). |
+| [../examples/forge/](../examples/forge/README.md) | Working examples: ES module and classic `<script>` with the public SDK. |
+| [index.html](index.html) | Public Forge documentation: `window.Forge` API, system JSON, limitations. |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Building `dist/`, HTTP headers, CORS/COOP/COEP, HTTPS. |
+| [../THIRD-PARTY.md](../THIRD-PARTY.md) | Canonical licensing notice: QEMU GPLv2, GPLv3 conflict, source availability. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | C3 core ↔ JS host ↔ QEMU WASM ↔ guest architecture, Mermaid diagrams. |
+| [GETTING_STARTED.md](GETTING_STARTED.md) | Build, tests, browser example, troubleshooting. |
+| [IMPLEMENTATION.md](IMPLEMENTATION.md) | Implementation status, directory layout, limitations. |
+| [ABI.md](ABI.md) | WASM exports, event codes, backend vtable, JSON schemas. |
+| [FIRMWARE.md](FIRMWARE.md) | BIOS/UEFI, Das U-Boot as the default firmware for EFI Shell, OVMF as an alternative, ROM build, FAT disk with EFI Shell, verification status. |
+| [LICENSES.md](LICENSES.md) | Short license guide (canonical notice: `THIRD-PARTY.md`). |

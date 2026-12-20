@@ -1,43 +1,42 @@
-# Konwencje współtworzenia (CONTRIBUTING)
+# Contributing conventions (CONTRIBUTING)
 
-## Język dokumentacji
+## Documentation language
 
-Wszystka dokumentacja użytkownika i deweloperska w tym repozytorium
-musi być napisana **po polsku**. Dotyczy to w szczególności:
+All user and developer documentation in this repository must be written in
+**English**. This applies in particular to:
 
-- plików `*.md` w katalogu głównym i w `docs/`;
-- komentarzy w plikach konfiguracyjnych i skryptach powłoki;
-- opisów w `README.md`, `IMPLEMENTATION.md`, `ARCHITECTURE.md`,
+- `*.md` files in the root directory and in `docs/`;
+- comments in configuration files and shell scripts;
+- descriptions in `README.md`, `IMPLEMENTATION.md`, `ARCHITECTURE.md`,
   `ABI.md`, `LICENSES.md`, `THIRD_PARTY_LICENSES.md`;
-- plików pomocy w `examples/` i `tests/`.
+- help files in `examples/` and `tests/`.
 
-Dokumentacja po angielsku jest niedozwolona (z wyjątkiem nazw własnych,
-identyfikatorów technicznych i cytatów z licencji).
+Documentation in other languages is not allowed, except for proper names,
+technical identifiers and quoted license text.
 
-## Język kodu
+## Code language
 
-Wszystki kod źródłowy (źródła C3, JavaScript, NASM, konfiguracja budowania)
-musi być pisany **po angielsku**. Dotyczy to w szczególności:
+All source code (C3 sources, JavaScript, NASM, build configuration) must be
+written in **English**. This applies in particular to:
 
-- nazw zmiennych, funkcji, struktur, enumów i stałych w `src/*.c3`;
-- identyfikatorów w `js/*.js`;
-- etykiet i instrukcji w `*.asm`;
-- kluczy w plikach `*.json` (config, package, project);
-- komentarzy w kodzie źródłowym.
+- names of variables, functions, structs, enums and constants in `src/*.c3`;
+- identifiers in `js/*.js`;
+- labels and instructions in `*.asm`;
+- keys in `*.json` files (config, package, project);
+- comments in source code.
 
-Kod po polsku jest niedozwolony.
+Code in other languages is not allowed.
 
-## Podsumowanie
+## Summary
 
-| Element | Wymagany język |
-|---------|----------------|
-| Dokumentacja (`*.md`) | Polski |
-| Kod źródłowy (`*.c3`, `*.js`, `*.asm`, `*.json`) | Angielski |
-| Nazwy plików i ścieżki | Angielskie |
-| Komunikaty błędów w kodzie | Angielskie |
+| Element | Required language |
+|---------|-------------------|
+| Documentation (`*.md`) | English |
+| Source code (`*.c3`, `*.js`, `*.asm`, `*.json`) | English |
+| File names and paths | English |
+| Error messages in code | English |
 
-## Proces zatwierdzania zmian
+## Change approval process
 
-Każde pull request musi spełniać powyższe konwencje językowe.
-Recenzent odrzuca zmiany, w których dokumentacja nie jest po polsku,
-a kod nie jest po angielsku.
+Every pull request must follow the language conventions above. Reviewers reject
+changes where documentation is not in English or code is not in English.

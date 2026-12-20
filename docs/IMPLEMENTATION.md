@@ -1,6 +1,6 @@
 # EOS Forge implementation (v0.1)
 
-Dokumenty powiązane: [indeks dokumentacji](README.md), [publiczna dokumentacja SDK](index.html), [deploy statyczny](DEPLOYMENT.md), [architektura i diagramy](ARCHITECTURE.md), [szybki start](GETTING_STARTED.md), [ABI](ABI.md), [licencje](LICENSES.md).
+Related documents: [documentation index](README.md), [public SDK documentation](index.html), [static deployment](DEPLOYMENT.md), [architecture and diagrams](ARCHITECTURE.md), [getting started](GETTING_STARTED.md), [ABI](ABI.md), [licenses](LICENSES.md).
 
 ## Architecture
 
@@ -43,8 +43,9 @@ GPLv2 distribution obligations and the GPLv2/GPLv3 compatibility conflict.
   `destroy()` are implemented in the host API. `vm.mount("display")` remains as
   a compatibility call; the public SDK renders a real serial console view.
 - Config validation covers version, name, power-of-two memory, display mode,
-  boot order, media types and unknown keys. There is no `backend` setting —
-  QEMU WASM is always selected. The public schema rejects UEFI, unknown keys
+  boot order, media types and unknown keys. There is no top-level `backend`
+  setting — QEMU WASM is always selected. The public schema accepts `uefi`
+  with `uefi.rom` (Das U-Boot) or an OVMF pflash pair, and rejects unknown keys
   and unsafe resource URLs outright.
 - Events are serialized by the core as `type|code|message` and delivered to
   named JS callbacks (`ready`, `warning`, `error`, `state`, `boot`, `display`,
@@ -60,8 +61,10 @@ GPLv2 distribution obligations and the GPLv2/GPLv3 compatibility conflict.
   kernel/initrd 64 MiB, media 512 MiB, 30-second timeout, HTTPS-only URLs
   (loopback HTTP allowed for local development).
 - `firmware: "bios"` selects the SeaBIOS path. `firmware: "uefi"` is accepted by
-  the C3 validator but is not implemented in this QEMU adapter; the public
-  Forge schema rejects it.
+  the C3 validator and the public Forge schema. With `uefi.rom` it loads Das
+  U-Boot, the default UEFI firmware for EFI Shell; an OVMF pflash pair remains
+  an alternative compatibility path. An interactive EFI Shell prompt and a real
+  command are **not yet confirmed**; see [FIRMWARE.md](FIRMWARE.md).
 - Tests use `tests/fixtures/mock-qemu-module.mjs` and small in-process servers
   to exercise the full ABI and SDK lifecycle in Node without booting QEMU (no
   threads / SAB).
@@ -155,8 +158,9 @@ side so the browser can reach it. See [GETTING_STARTED.md](GETTING_STARTED.md).
   framebuffer/canvas, keyboard or mouse input in this version.
 - There is no generic guest filesystem access and no 9p bridge. `readdir()` and
   `getFile()` always reject with `ForgeUnsupportedError`.
-- UEFI/OVMF boot is not implemented in the QEMU adapter; only BIOS boot is
-  supported by the public schema.
+- Das U-Boot UEFI boot is the default path for EFI Shell (`uefi.rom`); OVMF
+  pflash is an alternative. Neither path has a confirmed interactive EFI Shell
+  prompt or real command yet; see [FIRMWARE.md](FIRMWARE.md).
 - Networking, audio, VirtIO GPU and save/restore are not exposed by the host
   API yet.
 - The C3 core is a small fixed-size engine (8 machines, 4 backends, 128 queued

@@ -23,6 +23,16 @@ The older root `THIRD_PARTY_LICENSES.md` is now only a compatibility pointer.
   `qemu.js`, `qemu.worker.js`).
 - **Firmware (`pc-bios/`):** SeaBIOS/VGABIOS and ROMs keep their own upstream
   licenses; they are not GPLv3 relicensed.
+- **U-Boot firmware:** `vendor/qemu_wasm/firmware/u-boot-x86_64.rom` is
+  Das U-Boot `v2024.10` under **GPL-2.0+**, built by
+  `scripts/build-u-boot-firmware.sh`. Source/commit/hash are recorded in the
+  adjacent `u-boot-x86_64.meta.json`. It is a separate firmware component,
+  not relicensed under GPLv3; see [`FIRMWARE.md`](FIRMWARE.md).
+- **UEFI Shell asset:** `shellx64.efi` (default) or `shellia32.efi`
+  (`EFI_SHELL_ARCH=ia32`), both from pbatard/UEFI-Shell `26H2` with pinned
+  SHA256 values, are embedded in the test FAT images by
+  `scripts/build-efi-shell-image.sh` and keep their upstream EDK2/UEFI Shell
+  license notices.
 - **Generated guest assets (`bzImage`, `rootfs.bin`):** produced by the upstream
   `examples/x86_64/image` recipe via `npm run qemu-assets`; Linux and BusyBox
   are GPL components and their sources must be obtained through that recipe.

@@ -45,6 +45,8 @@ async function makeEmulatorOptions(state) {
 		options.media = [];
 		for (const media of config.media) {
 			const entry = { type: media.type, url: await state.resolve(media.url) };
+			if (media.interface) entry.interface = media.interface;
+			if (media.transport) entry.transport = media.transport;
 			if (media.async) entry.async = true;
 			options.media.push(entry);
 			options[media.type] = entry;
@@ -62,12 +64,15 @@ async function makeEmulatorOptions(state) {
 		options.cmdline = config.cmdline;
 	}
 
-	// Firmware: QEMU can use SeaBIOS or OVMF
+	// Firmware: QEMU can use SeaBIOS, OVMF (pflash), or a ROM-style UEFI firmware (e.g. U-Boot).
 	if (config.bios) {
 		options.bios = { url: await state.resolve(config.bios) };
 	}
 	if (config.vga_bios) {
 		options.vga_bios = { url: await state.resolve(config.vga_bios) };
+	}
+	if (config.uefi_rom) {
+		options.uefi_rom = { url: await state.resolve(config.uefi_rom) };
 	}
 	if (config.ovmf_code) {
 		options.ovmf_code = { url: await state.resolve(config.ovmf_code) };

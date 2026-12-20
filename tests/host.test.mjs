@@ -6,11 +6,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { eos } from '../eos.js';
+import { capturedConfig } from './fixtures/capturing-qemu-module.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ENGINE = path.join(ROOT, 'build', 'eos-forge.wasm');
 const GLUE = path.join(ROOT, 'build', 'eos-forge.cjs');
 const MOCK_MODULE = pathToFileURL(path.join(ROOT, 'tests', 'fixtures', 'mock-qemu-module.mjs')).href;
+const REAL_MODULE = pathToFileURL(path.join(ROOT, 'js', 'qemu-wasm-module.js')).href;
+const CAPTURING_FACTORY = pathToFileURL(path.join(ROOT, 'tests', 'fixtures', 'capturing-qemu-module.mjs')).href;
 
 // Mirrors the ordinals of MachineState in src/types.c3.
 const STATE = Object.freeze({ NEW: 0, READY: 1, RUNNING: 2, PAUSED: 3, STOPPED: 4, ERROR: 5 });
@@ -127,6 +130,37 @@ test('configs missing QEMU WASM artifact paths are accepted (host supplies defau
 		const vm = await loadMock(configPath);
 		assert.equal(vm.state(), STATE.READY);
 		await vm.destroy();
+	});
+});
+
+test('vm.sendText forwards host input through the QEMU wrapper into the PTY', async () => {
+	// Real QemuMachine + real Emscripten host glue path; only the WASM factory
+	// is replaced by a capture double that records Module.pty.
+	const config = baseConfig();
+	await withConfig(config, async (configPath) => {
+		const vm = await eos.load({
+			config: configPath,
+			engine: ENGINE,
+			glue: GLUE,
+			qemu: {
+				module: REAL_MODULE,
+				js: CAPTURING_FACTORY,
+				wasm: 'https://forge.example/machine/qemu.wasm',
+				worker: 'https://forge.example/machine/qemu.worker.js',
+			},
+		});
+		await vm.run();
+		const pty = capturedConfig().pty;
+		let wakeups = 0;
+		const waiter = pty.onReadable(() => { wakeups++; });
+		try {
+			vm.sendText('ver\r');
+			assert.equal(wakeups, 1, 'host input must wake the guest read');
+			assert.equal(new TextDecoder().decode(pty.read(64)), 'ver\r');
+		} finally {
+			waiter.dispose();
+			await vm.destroy();
+		}
 	});
 });
 
