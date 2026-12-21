@@ -64,6 +64,11 @@ export default class QemuMachine {
 		this._nativeDescriptor = null;
 		this._nativeHookFlag = false;
 		this._ptyInput = { count: 0, lastAt: 0 };
+		// The EFI Shell prints its first prompt before a Bochs VBE surface has
+		// ever been presented. Without a guest draw there is no dpy_gfx_update
+		// and FORG's frame descriptor stays empty, so the canvas is black.
+		// One harmless Enter makes the shell repaint and publish a real frame.
+		this._displayKick = { sent: false, tail: '' };
 	}
 
 	add_listener(name, fn) {
@@ -347,6 +352,7 @@ export default class QemuMachine {
 			},
 			write: (bytes) => {
 				for (const byte of bytes) this._emit('serial0-output-byte', byte & 0xff);
+				this._watchForIdlePrompt(bytes);
 			},
 			ioctl: (name, data) => {
 				if (name === 'TCGETS') return { ...termios, cc: termios.cc.slice() };
@@ -381,6 +387,24 @@ export default class QemuMachine {
 			try { handler(); } catch (e) { console.error('[qemu-wasm-module] readable handler error', e); }
 		}
 		return bytes.length;
+	}
+
+	// A canvas-backed EFI Shell can reach its prompt without ever presenting a
+	// frame: QEMU's VGA surface is still the blank 640x480 default and the FORG
+	// descriptor has no magic, so the render loop never paints. One empty
+	// command makes the shell write to GOP and publish a real 1024x768 frame.
+	// Deferred to a macrotask so we never re-enter the PTY from QEMU's write.
+	_watchForIdlePrompt(bytes) {
+		const kick = this._displayKick;
+		if (kick.sent || this._ptyInput.count > 0 || !this._canvasFromScreen()) return;
+		let tail = kick.tail;
+		for (const byte of bytes) tail += String.fromCharCode(byte & 0xff);
+		kick.tail = tail.length > 512 ? tail.slice(-512) : tail;
+		if (!kick.tail.includes('Shell>')) return;
+		kick.sent = true;
+		setTimeout(() => {
+			if (this.ready && this.module) this.keyboard_send_text('\r');
+		}, 0);
 	}
 
 	// Serial/PTY input is explicitly NOT keyboard evidence. Inspector exposes
@@ -696,6 +720,7 @@ export default class QemuMachine {
 		this._nativeDescriptor = null;
 		this._nativeHookFlag = false;
 		this._emscriptenHookRegistrations = [];
+		this._displayKick = { sent: false, tail: '' };
 	}
 
 	// Send text to the guest serial console (COM1). The text is UTF-8 encoded

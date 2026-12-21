@@ -337,6 +337,57 @@ test('QEMU PTY input is queued, wakes waiting readers and reaches guest stdin', 
 	assert.equal(new TextDecoder().decode(pty.read(8)), 'ls\r');
 });
 
+test('EFI Shell first prompt kicks one idle frame on a canvas display', async () => {
+	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
+	const canvas = { tagName: 'CANVAS' };
+	const machine = new QemuMachine({
+		qemuJsUrl: jsUrl,
+		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+		display_backend: 'sdl',
+		screen: { container: { tagName: 'DIV', querySelector: () => canvas } },
+	});
+	await machine.init();
+	const pty = capturedConfig().pty;
+	const enc = new TextEncoder();
+	const dec = new TextDecoder();
+
+	pty.write(enc.encode('Shell> '));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(dec.decode(pty.read(8)), '\r', 'the first prompt must trigger a single harmless Enter');
+
+	pty.write(enc.encode('Shell> '));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(pty.read(8).length, 0, 'later prompts must not inject repeated input');
+});
+
+test('EFI Shell prompt does not kick input without a canvas or after host typing', async () => {
+	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
+	const headless = new QemuMachine({
+		qemuJsUrl: jsUrl,
+		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+	});
+	await headless.init();
+	const headlessPty = capturedConfig().pty;
+	headlessPty.write(new TextEncoder().encode('Shell> '));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(headlessPty.read(8).length, 0, 'serial-only machines must not be kicked');
+
+	const canvas = { tagName: 'CANVAS' };
+	const typed = new QemuMachine({
+		qemuJsUrl: jsUrl,
+		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+		display_backend: 'sdl',
+		screen: { container: { tagName: 'DIV', querySelector: () => canvas } },
+	});
+	await typed.init();
+	const typedPty = capturedConfig().pty;
+	typed.keyboard_send_text('help\r');
+	assert.equal(new TextDecoder().decode(typedPty.read(16)), 'help\r');
+	typedPty.write(new TextEncoder().encode('Shell> '));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(typedPty.read(8).length, 0, 'a prompt after host input must not inject extra input');
+});
+
 test('QEMU PTY keeps input queued before init and receives the same instance', async () => {
 	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
 	const machine = new QemuMachine({
