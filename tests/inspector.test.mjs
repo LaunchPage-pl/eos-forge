@@ -948,7 +948,7 @@ test('DevTools bootstrap init auto-detects window.demoVm or registry without loa
 	// 1) window.demoVm is preferred and the convenience helpers are available.
 	globalThis.demoVm = env.vm;
 	let tools = loadDevtools();
-	assert.equal(tools.version, '1.0.0');
+	assert.equal(tools.version, '1.1.0');
 	assert.equal(tools.source, 'https://forge.launchpage.pl/devtools.js');
 	const detected = tools.detect();
 	assert.equal(detected.hasDemoVm, true);
@@ -957,7 +957,7 @@ test('DevTools bootstrap init auto-detects window.demoVm or registry without loa
 	assert.ok(detected.vms.some((v) => v.id === env.vm._vmId));
 	demoSession = await tools.init();
 	assert.equal(demoSession.vmId, env.vm._vmId);
-	assert.equal(demoSession.toolsVersion, '1.0.0');
+	assert.equal(demoSession.toolsVersion, '1.1.0');
 	assert.equal(demoSession.forge, Forge);
 	assert.equal(fetchCalls, 0, 'init must not fetch anything');
 	assert.equal(typeof demoSession.arm, 'function');
@@ -1021,3 +1021,4 @@ test('native probe ABI source and build script wiring are present', async () => 
 	assert.match(script, /receiveEvent/);
 	assert.match(script, /inspector-provenance\.json/);
 });
+
