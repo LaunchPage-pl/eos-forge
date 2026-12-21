@@ -30,6 +30,13 @@ U_BOOT_BOOTCMD="${U_BOOT_BOOTCMD:-}"
 # alternate qemu-x86_defconfig without editing this script.
 U_BOOT_CONFIG="${U_BOOT_CONFIG:-qemu-x86_64_defconfig}"
 U_BOOT_ARTIFACT="${U_BOOT_ARTIFACT:-u-boot-x86_64.rom}"
+# Optional Bochs VBE framebuffer build (for the SDL/vidconsole EFI Shell ROM).
+# Disabling VESA keeps it from claiming QEMU's PCI 1234:1111 bochs-display.
+U_BOOT_VIDEO_BOCHS="${U_BOOT_VIDEO_BOCHS:-0}"
+U_BOOT_BOCHS_X="${U_BOOT_BOCHS_X:-1024}"
+U_BOOT_BOCHS_Y="${U_BOOT_BOCHS_Y:-768}"
+# Pin the U-Boot version timestamp so repeated builds are bit-identical.
+U_BOOT_REPRODUCIBLE="${U_BOOT_REPRODUCIBLE:-0}"
 FORCE="${FORCE:-0}"
 
 OUT_DIR="$ROOT/vendor/qemu_wasm/firmware"
@@ -78,9 +85,12 @@ ACTUAL_COMMIT="$(git -C "$TMP/u-boot" rev-parse HEAD)"
 ACTUAL_DESC="$(git -C "$TMP/u-boot" describe --always --tags --dirty 2>/dev/null || echo "$ACTUAL_COMMIT")"
 echo "Commit: $ACTUAL_COMMIT ($ACTUAL_DESC)"
 
-# Docker volume paths: docker.exe on Windows needs Windows paths.
+# Docker volume paths: docker.exe on Windows needs Windows paths. Git Bash
+# (MSYS) otherwise rewrites container paths such as `-w /src` into `C:/.../src`.
 SRC_DIR="$TMP/u-boot"
-if [[ "$DOCKER" == *.exe ]] && command -v wslpath >/dev/null 2>&1; then
+if command -v cygpath >/dev/null 2>&1; then
+	SRC_DIR="$(cygpath -w "$TMP/u-boot")"
+elif command -v wslpath >/dev/null 2>&1; then
 	SRC_DIR="$(wslpath -w "$TMP/u-boot")"
 fi
 
@@ -93,11 +103,47 @@ if [[ -n "$U_BOOT_BOOTCMD" ]]; then
 	ESCAPED_BOOTCMD="$(printf '%s' "$U_BOOT_BOOTCMD" | sed -e 's/[\\&]/\\&/g')"
 fi
 
+# Bochs VBE quirk: U-Boot writes the VGA attribute-controller PAS bit (0x20)
+# without first resetting the flip-flop. QEMU's VGA model interprets that
+# write as palette data, leaves ar_index without 0x20 and blanks the display
+# (GMODE_BLANK, no console resize). Reading 0x3da resets the flip-flop.
+BOCHS_AR_PATCH_PY="$(cat <<'PY'
+import pathlib
+p = pathlib.Path('drivers/video/bochs.c')
+s = p.read_text(encoding='utf-8')
+if 'FORGE_AR_FIX' not in s:
+    helper = ('static void bochs_vga_write(void *mmio, int index, uint8_t val)\n'
+              '{\n\twriteb(val, mmio + VGA_BASE + index);\n}\n')
+    if helper not in s:
+        raise SystemExit('bochs_vga_write context not found')
+    s = s.replace(helper, helper + '\nstatic uint8_t bochs_vga_read(void *mmio, int index)\n{\n\treturn readb(mmio + VGA_BASE + index);\n}\n', 1)
+    blank = ('\t/* disable blanking */\n'
+             '\tbochs_vga_write(mmio, VGA_ATT_W - VGA_INDEX, VGA_AR_ENABLE_DISPLAY);\n')
+    if blank not in s:
+        raise SystemExit('disable blanking context not found')
+    fixed = ('\t/* disable blanking */\n'
+             '\t/* FORGE_AR_FIX: reset the attribute-controller flip-flop (0x3da read)\n'
+             '\t * before writing the PAS bit (0x20) to 0x3c0, otherwise QEMU treats\n'
+             '\t * it as palette data and keeps the display blanked. */\n'
+             '\t(void)bochs_vga_read(mmio, 0x3da - VGA_INDEX);\n'
+             '\tbochs_vga_write(mmio, VGA_ATT_W - VGA_INDEX, VGA_AR_ENABLE_DISPLAY);\n')
+    s = s.replace(blank, fixed, 1)
+    p.write_text(s, encoding='utf-8', newline='')
+    print('Patched bochs.c attribute-controller flip-flop reset')
+PY
+)"
+SOURCE_DATE_EPOCH_VALUE="$(git -C "$TMP/u-boot" log -1 --format=%ct)"
+
 echo "Building in Docker..."
-"$DOCKER" run --rm \
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
 	-e "U_BOOT_BOOTCMD=$U_BOOT_BOOTCMD" \
 	-e "U_BOOT_CONFIG=$U_BOOT_CONFIG" \
 	-e "ESCAPED_BOOTCMD=$ESCAPED_BOOTCMD" \
+	-e "U_BOOT_VIDEO_BOCHS=$U_BOOT_VIDEO_BOCHS" \
+	-e "U_BOOT_BOCHS_X=$U_BOOT_BOCHS_X" \
+	-e "U_BOOT_BOCHS_Y=$U_BOOT_BOCHS_Y" \
+	-e "U_BOOT_REPRODUCIBLE=$U_BOOT_REPRODUCIBLE" \
+	-e "BOCHS_AR_PATCH_PY=$BOCHS_AR_PATCH_PY" \
 	-v "$SRC_DIR:/src" -w /src ubuntu:24.04 bash -lc '
 	set -euo pipefail
 	export DEBIAN_FRONTEND=noninteractive
@@ -121,6 +167,19 @@ echo "Building in Docker..."
 	# modern VirtIO only; the QEMU side still presents virtio-blk-pci.
 	./scripts/config --disable CONFIG_VIRTIO_PCI_LEGACY || true
 	./scripts/config --enable CONFIG_VIRTIO_PCI || true
+	if [[ "${U_BOOT_REPRODUCIBLE:-0}" == "1" ]]; then
+		EPOCH="$(git log -1 --format=%ct)"
+		export SOURCE_DATE_EPOCH="$EPOCH"
+		export KBUILD_BUILD_TIMESTAMP="@$EPOCH"
+		echo "Reproducible build timestamp: $KBUILD_BUILD_TIMESTAMP"
+	fi
+	if [[ "${U_BOOT_VIDEO_BOCHS:-0}" == "1" ]]; then
+		printf "%s\n" "$BOCHS_AR_PATCH_PY" | python3 -
+		./scripts/config --enable CONFIG_VIDEO_BOCHS
+		./scripts/config --set-val CONFIG_VIDEO_BOCHS_SIZE_X "$U_BOOT_BOCHS_X"
+		./scripts/config --set-val CONFIG_VIDEO_BOCHS_SIZE_Y "$U_BOOT_BOCHS_Y"
+		./scripts/config --disable CONFIG_VIDEO_VESA || true
+	fi
 	if [[ -n "${U_BOOT_BOOTCMD:-}" ]]; then
 		./scripts/config --set-str CONFIG_BOOTCOMMAND "$ESCAPED_BOOTCMD"
 	fi
@@ -141,12 +200,15 @@ cat > "$OUT_META" <<META
   "source_commit": "$ACTUAL_COMMIT",
   "source_describe": "$ACTUAL_DESC",
   "config": "$U_BOOT_CONFIG",
+  "video": "$(if [[ "$U_BOOT_VIDEO_BOCHS" == "1" ]]; then echo "bochs-vbe ${U_BOOT_BOCHS_X}x${U_BOOT_BOCHS_Y}x32 (AR flip-flop reset, VESA disabled)"; else echo "stock"; fi)",
+  "reproducible": $([[ "$U_BOOT_REPRODUCIBLE" == "1" ]] && echo true || echo false),
+  "source_date_epoch": $SOURCE_DATE_EPOCH_VALUE,
   "boot_command": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$U_BOOT_BOOTCMD"),
   "build_env": "docker ubuntu:24.04",
   "size_bytes": $SIZE,
   "sha256": "$SHA256",
   "license": "GPL-2.0+ (U-Boot; see upstream Licenses/)",
-  "notes": "Bare-mode x86 ROM for QEMU (-bios). EFI loader enabled via $U_BOOT_CONFIG; verify GOP/EFI runtime behavior on target qemu-wasm build."
+  "notes": "Bare-mode x86 ROM for QEMU (-bios) built from $U_BOOT_CONFIG. $(if [[ "$U_BOOT_VIDEO_BOCHS" == "1" ]]; then echo "Bochs VBE framebuffer ${U_BOOT_BOCHS_X}x${U_BOOT_BOCHS_Y}x32 with the bochs.c VGA attribute-controller flip-flop reset patch; CONFIG_VIDEO_VESA disabled. Video output goes to vidconsole,serial as compiled into CONFIG_BOOTCOMMAND."; else echo "EFI loader enabled; verify GOP/EFI runtime behavior on target qemu-wasm build."; fi)"
 }
 META
 

@@ -403,21 +403,30 @@ export default class QemuMachine {
 	}
 
 	// The SDL build writes guest pixels into an exported RGBA buffer in WASM
-	// memory. Call into WASM only from the browser's animation frame (never
-	// from QEMU's pthread), then paint that buffer into the mounted canvas.
+	// memory. QEMU refreshes that buffer from dpy_gfx_update on its own thread;
+	// the animation frame only reads the descriptor and pixels already in the
+	// shared HEAP. It deliberately never calls forgen_capture_framebuffer()
+	// (or any other WASM export) per frame: while QEMU's pthread is resizing
+	// the display it can wait for the browser main thread, so re-entering WASM
+	// from requestAnimationFrame deadlocks the page.
 	_startFramebufferLoop() {
 		const canvas = this._canvasFromScreen();
 		const Module = this.module;
 		if (!canvas || typeof Module?._forgen_get_framebuffer !== 'function') return;
 		if (typeof requestAnimationFrame !== 'function') return;
+		// Resolve the exported FORG frame descriptor once, then read it from
+		// HEAPU32 on every frame. Only retry the export if it was not ready yet.
+		let fbAddr = 0;
+		try {
+			fbAddr = Module._forgen_get_framebuffer() || 0;
+		} catch (_) { /* retry below */ }
 		const tick = () => {
 			if (!this._running) return;
 			try {
-				// Capture from the browser's main thread; QEMU's own pthread
-				// never calls into JS, which avoids Asyncify deadlocks.
-				const addr = typeof Module._forgen_capture_framebuffer === 'function'
-					? Module._forgen_capture_framebuffer()
-					: Module._forgen_get_framebuffer();
+				if (!fbAddr) {
+					try { fbAddr = Module._forgen_get_framebuffer() || 0; } catch (_) { fbAddr = 0; }
+				}
+				const addr = fbAddr;
 				if (addr) {
 					const u32 = Module.HEAPU32;
 					const u8 = Module.HEAPU8;

@@ -108,7 +108,7 @@ cp docs/LICENSES.md "$DIST/docs/LICENSES.md"
 
 echo "== example pages =="
 mkdir -p "$DIST/examples/forge"
-cp examples/forge/index.html examples/forge/classic.html examples/forge/uboot-qfw-probe.html examples/forge/README.md "$DIST/examples/forge/"
+cp examples/forge/index.html examples/forge/classic.html examples/forge/uboot-qfw-probe.html examples/forge/efi-shell-canvas-vga.html examples/forge/README.md "$DIST/examples/forge/"
 
 cp LICENSE "$DIST/LICENSE.txt"
 cp THIRD-PARTY.md "$DIST/THIRD-PARTY.md"

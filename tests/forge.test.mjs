@@ -396,11 +396,15 @@ test('QEMU asset build script enables SDL and exports a guest framebuffer', asyn
 
 test('QEMU adapter blits the exported framebuffer on animation frames', async () => {
 	const source = await fs.readFile(path.join(ROOT, 'js', 'qemu-wasm-module.js'), 'utf8');
-	assert.match(source, /_forgen_capture_framebuffer/);
+	// Read the FORG descriptor/pixels from shared HEAP on rAF; do not call into
+	// WASM per frame because QEMU's display-resize path can deadlock the page.
 	assert.match(source, /_forgen_get_framebuffer/);
+	assert.match(source, /HEAPU32/);
+	assert.match(source, /HEAPU8/);
 	assert.match(source, /requestAnimationFrame/);
 	assert.match(source, /createImageData/);
 	assert.match(source, /putImageData/);
+	assert.doesNotMatch(source, /_forgen_capture_framebuffer/);
 	assert.doesNotMatch(source, /_forge_sdl_refresh/);
 	assert.doesNotMatch(source, /runningWorkers/);
 	assert.doesNotMatch(source, /forgeRefresh/);

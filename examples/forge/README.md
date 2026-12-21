@@ -15,6 +15,14 @@ A third page, `uboot-qfw-probe.html`, is a serial-only diagnostic for the QFW
 EFI Shell path (`systems/efi-shell-uboot-qfw-probe.json`, no canvas). It exposes
 `window.__snap()` and `window.__send(text, delayMs)` for paced serial input.
 
+`efi-shell-canvas-vga.html` is the canvas variant: it loads
+`systems/efi-shell-canvas-vga.json`, mounts `<canvas id="screen">`, and boots
+the Bochs VBE 1024x768x32 U-Boot QFW ROM produced by
+`scripts/build-uboot-qfw-vga-firmware.sh`. Click the canvas and type at the
+`Shell>` prompt; SDL2 delivers keyboard events from `#screen` to the guest, so
+no serial-input helper is involved. The serial log below the canvas is
+diagnostic only.
+
 ## Run locally
 
 ```bash

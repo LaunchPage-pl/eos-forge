@@ -1,0 +1,16 @@
+{
+  "schema": "forge-system/v1",
+  "name": "efi-shell-canvas-vga",
+  "description": "Das U-Boot boots the EFI Shell from QEMU fw_cfg via qfw with a 1024x768x32 Bochs VBE framebuffer on the SDL canvas.",
+  "engine": "qemu-wasm",
+  "memory": 134217728,
+  "bootOrder": "hdd",
+  "firmware": "uefi",
+  "kernel": "../machine/firmware/shellx64-bzimage.bin",
+  "uefi": {
+    "backend": "u-boot",
+    "rom": "../machine/firmware/u-boot-x86_64-qfwvga.rom"
+  },
+  "display": { "width": 1024, "height": 768, "depth": 32 },
+  "notes": "Canvas variant C: U-Boot CONFIG_VIDEO_BOCHS at 1024x768x32 with the AR flip-flop quirk fix, stdout/stderr=vidconsole,serial compiled into CONFIG_BOOTCOMMAND. ROM and meta come from scripts/build-uboot-qfw-vga-firmware.sh; shellx64-bzimage.bin is shared with the serial QFW probe. Use examples/forge/efi-shell-canvas-vga.html to mount the real canvas and type with the SDL keyboard."
+}
