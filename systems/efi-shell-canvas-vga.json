@@ -11,6 +11,6 @@
     "backend": "u-boot",
     "rom": "../machine/firmware/u-boot-x86_64-qfwvga.rom"
   },
-  "display": { "width": 1024, "height": 768, "depth": 32 },
+  "display": { "width": 1024, "height": 768, "depth": 32, "backend": "sdl" },
   "notes": "Canvas variant C: U-Boot CONFIG_VIDEO_BOCHS at 1024x768x32 with the AR flip-flop quirk fix, stdout/stderr=vidconsole,serial compiled into CONFIG_BOOTCOMMAND. ROM and meta come from scripts/build-uboot-qfw-vga-firmware.sh; shellx64-bzimage.bin is shared with the serial QFW probe. The canvas example is examples/forge/index.html."
 }

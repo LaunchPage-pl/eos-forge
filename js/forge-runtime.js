@@ -325,18 +325,24 @@ function createForge(entryUrl) {
 			}
 		}
 
-		let display = { width: 1024, height: 768, depth: 32 };
+		let display = { width: 1024, height: 768, depth: 32, backend: 'sdl' };
 		if (raw.display !== undefined) {
 			if (!isPlainObject(raw.display)) {
 				errors.push("'display' must be an object");
 			} else {
-				const extras = Object.keys(raw.display).filter((key) => !['width', 'height', 'depth'].includes(key));
+				const allowedDisplayKeys = ['width', 'height', 'depth', 'backend'];
+				const extras = Object.keys(raw.display).filter((key) => !allowedDisplayKeys.includes(key));
 				if (extras.length) errors.push(`'display' has unknown keys: ${extras.join(', ')}`);
+				// Accept optional backend ('sdl'|'none'), default 'sdl'
+				if (raw.display.backend !== undefined && raw.display.backend !== 'sdl' && raw.display.backend !== 'none') {
+					errors.push("'display.backend' must be 'sdl' or 'none'");
+				}
+				if (raw.display.backend !== undefined) display.backend = raw.display.backend;
 				const w = intField(errors, raw.display.width, 'display.width', 1, 8192);
 				const h = intField(errors, raw.display.height, 'display.height', 1, 8192);
 				const d = intField(errors, raw.display.depth, 'display.depth', 8, 32);
 				if (w !== undefined && h !== undefined && d !== undefined && [8, 16, 24, 32].includes(d)) {
-					display = { width: w, height: h, depth: d };
+					display = { width: w, height: h, depth: d, backend: display.backend };
 				}
 			}
 		}
@@ -416,9 +422,11 @@ function createForge(entryUrl) {
 			boot_order: system.bootOrder,
 			firmware: system.firmware || 'bios',
 			devices: { keyboard: false, mouse: false },
-			// The SDK owns the display backend. System JSON may only choose the
-			// geometry; it cannot inject an engine module or executable URL.
-			display: { ...system.display, backend: 'sdl' },
+			// The SDK owns the display backend implementation and all runtime
+			// paths. System JSON may select 'sdl' (canvas framebuffer + input) or
+			// 'none' (serial-only, no canvas), but cannot inject an engine module
+			// or executable URL.
+			display: { ...system.display, backend: system.display.backend || 'sdl' },
 			media: system.media.map((entry) => ({
 				type: entry.type, url: resolve(entry.url), async: entry.async,
 				interface: entry.interface || 'virtio',

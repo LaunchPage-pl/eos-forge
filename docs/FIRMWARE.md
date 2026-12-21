@@ -289,7 +289,8 @@ The QFW system is serial-only (`-nographic`), so it does not mount a canvas.
   starts it with explicit size `0x11c000`.
 - `systems/efi-shell-uboot-qfw-probe.json` wires that kernel and ROM with no
   block media. It remains a serial-only diagnostic system definition, not an
-  example page; the shipped example is the canvas demo in
+  example page (`display.backend: "none"`, no canvas backend, serial console
+  only); the shipped example is the canvas demo in
   `examples/forge/index.html`.
 - Browser serial transcript captured from `vm.on('serial')` (the actual EDK2
   prompt is `Shell>`, not `EFI Shell>`; the prompt ends with a space):

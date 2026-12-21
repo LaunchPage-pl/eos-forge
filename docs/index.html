@@ -141,6 +141,7 @@ vm.display.capabilities;      // { framebuffer:true, serialConsole:true,
                               //   keyboard:true, mouse:true }</code></pre>
 	<p>When you pass a <code>&lt;canvas&gt;</code>, Forge boots QEMU with its SDL2 VGA backend and Emscripten renders actual guest framebuffer pixels into that canvas. This must be done <strong>before</strong> <code>vm.start()</code>, because the display backend is fixed when the engine initialises. Click the canvas to give it keyboard focus; SDL forwards keyboard and mouse events to the guest.</p>
 	<p>Passing any other element keeps the real serial-console view: Forge appends a <code>&lt;pre&gt;</code> and writes guest COM1 output into it. This is not a fake framebuffer. Call <code>display.unmount()</code> to detach the SDK from either view.</p>
+	<p><code>display.backend</code> in the system JSON selects the mode: <code>"sdl"</code> (default) enables the canvas framebuffer; <code>"none"</code> disables the canvas backend for a serial-only guest (serial console only, no canvas). The <code>efi-shell-uboot-qfw-probe.json</code> diagnostic uses <code>"none"</code>.</p>
 </section>
 
 <section id="filesystem">
@@ -167,7 +168,7 @@ const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
   "bootOrder": "hdd",
   "firmware": "bios",
   "media": [{ "type": "hda", "url": "./my-disk.img" }],
-  "display": { "width": 720, "height": 400, "depth": 32 }
+  "display": { "width": 720, "height": 400, "depth": 32, "backend": "sdl" }
 }</code></pre>
 	<table>
 		<tr><th>Field</th><th>Rule</th></tr>
@@ -179,6 +180,7 @@ const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
 		<tr><td><code>uefi</code></td><td><code>{ "backend": "u-boot", "rom": "..." }</code> for Das U-Boot, or <code>{ "backend": "ovmf", "code": "...", "vars": "..." }</code> for OVMF. Do not mix ROM and pflash fields.</td></tr>
 		<tr><td><code>media</code></td><td>At most 8 entries; types <code>fda</code>, <code>fdb</code>, <code>cdrom</code>, <code>hda</code>, <code>hdb</code>, <code>multiboot</code>. Optional <code>interface</code> is <code>virtio</code> (default) or <code>ide</code>; optional <code>transport</code> is <code>transitional</code> (default) or <code>modern</code>.</td></tr>
 		<tr><td><code>kernel</code>, <code>initrd</code></td><td>Optional HTTP(S) URLs for direct kernel boot.</td></tr>
+		<tr><td><code>display</code></td><td>Optional <code>width</code>/<code>height</code>/<code>depth</code> (default 1024x768x32). <code>backend</code> is <code>"sdl"</code> (default, canvas framebuffer) or <code>"none"</code> (no canvas backend; serial-console output only, e.g. a headless diagnostic system).</td></tr>
 		<tr><td><code>template</code></td><td><code>true</code> marks a deliberately unbootable, documentation-only configuration.</td></tr>
 	</table>
 	<p>Resource URLs must be HTTPS (plain HTTP is allowed only for <code>localhost</code>), must not contain credentials and must not use <code>file:</code>, <code>data:</code>, <code>javascript:</code> or similar schemes. Downloads are bounded: system JSON 256 KiB, firmware 16 MiB, kernel/initrd 64 MiB, media 512 MiB, with a 30-second timeout. Use <code>Forge.validateSystem(json)</code> to check a configuration before publishing it.</p>

@@ -73,6 +73,41 @@ test('shared schema accepts valid system and rejects unknown keys', async () => 
 	assert.ok(bad.errors.some((e) => e.includes('unknown keys')));
 });
 
+test('display.backend accepts sdl and none, rejects bad values and defaults to sdl', async () => {
+	const base = {
+		schema: 'forge-system/v1',
+		name: 'display-backend-test',
+		engine: 'qemu-wasm',
+		memory: 64 * 1024 * 1024,
+		kernel: './bzImage',
+	};
+	const context = { base: new URL('https://forge.launchpage.pl/systems/') };
+	const validate = (system) => Forge.validateSystem(system, context);
+
+	const sdl = validate({ ...base, display: { width: 800, height: 600, depth: 32, backend: 'sdl' } });
+	assert.equal(sdl.valid, true, sdl.errors.join('; '));
+	assert.equal(sdl.value.display.backend, 'sdl');
+
+	const none = validate({ ...base, display: { width: 800, height: 600, depth: 32, backend: 'none' } });
+	assert.equal(none.valid, true, none.errors.join('; '));
+	assert.equal(none.value.display.backend, 'none');
+
+	const bad = validate({ ...base, display: { backend: 'gpu' } });
+	assert.equal(bad.valid, false);
+	assert.ok(bad.errors.some((e) => /display\.backend/.test(e)), bad.errors.join('; '));
+
+	const missing = validate(base);
+	assert.equal(missing.valid, true, missing.errors.join('; '));
+	assert.equal(missing.value.display.backend, 'sdl');
+
+	for (const rel of ['systems/schema.json', path.join('dist', 'systems', 'schema.json')]) {
+		const schema = JSON.parse(await fs.readFile(path.join(ROOT, rel), 'utf8'));
+		assert.deepEqual(schema.properties.display.properties.backend, {
+			enum: ['sdl', 'none'], default: 'sdl',
+		}, rel);
+	}
+});
+
 test('validateSystem rejects unsafe resource URLs and bad memory', async () => {
 	const base = new URL('https://forge.launchpage.pl/systems/');
 	const js = Forge.validateSystem({
@@ -376,6 +411,13 @@ test('QEMU asset build script enables SDL and exports a guest framebuffer', asyn
 	assert.match(script, /forgen_get_framebuffer/);
 	assert.match(script, /forgen_capture_framebuffer/);
 	assert.match(script, /EMSCRIPTEN_KEEPALIVE/);
+	// Emscripten #22442: the pinned emsdk proxies HTML5 input callbacks to the
+	// pthread synchronously and deadlocks under PROXY_TO_PTHREAD. The build must
+	// patch callback.c (not wrap JS callbacks) and force libhtml5.a to rebuild.
+	assert.match(script, /system\/lib\/html5\/callback\.c/);
+	assert.match(script, /emscripten_proxy_async\(q, t, do_callback, arg\)/);
+	assert.match(script, /Temporary workaround for Emscripten #22442 mouse callback deadlock \(PROXY_TO_PTHREAD\); replace with proper upstream fix\./);
+	assert.match(script, /embuilder\.py build libhtml5 --force/);
 	assert.doesNotMatch(script, /forge_sdl_refresh/);
 	assert.doesNotMatch(script, /forge_refresh_ticks/);
 	assert.doesNotMatch(script, /Emscripten unwinds/);

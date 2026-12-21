@@ -124,6 +124,11 @@ and is the only place that knows the layout.
 }
 ```
 
+In the public `forge-system/v1` system JSON, `display.backend` is also accepted:
+`"sdl"` (default) enables the SDL2 canvas framebuffer, and `"none"` disables the
+canvas backend for a serial-only guest (serial console only). The internal core
+config above has no `display.backend` field.
+
 The development host API boots headless with `-nographic`, so guest output
 arrives through `serial` events. The published SDK artifact is built with
 `QEMU_WASM_SDL=1` and can render a real framebuffer into a `<canvas>` via

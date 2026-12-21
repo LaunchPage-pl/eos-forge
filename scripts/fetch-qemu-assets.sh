@@ -760,6 +760,53 @@ PY
 	# makes `emconfigure` disappear inside the container. Disable argument
 	# conversion for the docker exec calls so PATH and /qemu paths stay POSIX.
 	EMSDK_PATH="/emsdk/upstream/emscripten/cache/sysroot/bin:/emsdk:/emsdk/upstream/emscripten:/emsdk/node/16.20.0_64bit/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	# Emscripten 3.1.50 has a known deadlock: _emscripten_run_callback_on_thread()
+	# proxies HTML5 input callbacks (mouse/keyboard/resize/focus) to the target
+	# thread with emscripten_proxy_sync(). With -sPROXY_TO_PTHREAD the browser
+	# main thread can block in a futex while the pthread waits for main, hanging
+	# the guest early in boot (Emscripten #22442; fixed upstream in PR #22443 /
+	# commit 5f0643b, but not in this pinned emsdk). Apply the upstream async
+	# proxying workaround so real mouse input stays live and cannot deadlock.
+	echo "Patching Emscripten HTML5 callbacks to async proxying (Emscripten #22442) ..."
+	MSYS_NO_PATHCONV=1 docker exec -i -e PATH="$EMSDK_PATH" build-qemu-wasm python3 - <<'PY'
+path = '/emsdk/upstream/emscripten/system/lib/html5/callback.c'
+with open(path, encoding='utf-8') as f:
+    source = f.read()
+if 'QEMU_WASM_ASYNC_HTML5_CALLBACK' not in source:
+    old = """  em_proxying_queue* q = emscripten_proxy_get_system_queue();
+  callback_args_t arg = {
+    .callback = f,
+    .event_type = event_type,
+    .event_data = event_data,
+    .user_data = user_data,
+  };
+
+  if (!emscripten_proxy_sync(q, t, do_callback, &arg)) {
+    assert(false && "emscripten_proxy_sync failed");
+  }
+"""
+    new = """  em_proxying_queue* q = emscripten_proxy_get_system_queue();
+  // QEMU_WASM_ASYNC_HTML5_CALLBACK: args are heap-allocated because the async
+  // proxy invokes the callback after this function returns (do_callback frees it).
+  callback_args_t* arg = malloc(sizeof(callback_args_t));
+  arg->callback = f;
+  arg->event_type = event_type;
+  arg->event_data = event_data;
+  arg->user_data = user_data;
+
+  // Temporary workaround for Emscripten #22442 mouse callback deadlock (PROXY_TO_PTHREAD); replace with proper upstream fix.
+  if (!emscripten_proxy_async(q, t, do_callback, arg)) {
+    assert(false && "emscripten_proxy_async failed");
+  }
+"""
+    if old not in source:
+        raise SystemExit(f'error: could not find Emscripten callback.c proxy context in {path}')
+    with open(path, 'w', encoding='utf-8', newline='') as f:
+        f.write(source.replace(old, new, 1))
+PY
+	# libhtml5.a is prebuilt in emsdk's cache. Force a rebuild so the patched
+	# callback.c is actually linked into the final WASM (not the stale archive).
+	MSYS_NO_PATHCONV=1 docker exec -i -e PATH="$EMSDK_PATH" build-qemu-wasm python3 /emsdk/upstream/emscripten/embuilder.py build libhtml5 --force
 	MSYS_NO_PATHCONV=1 docker exec \
 		-e PATH="$EMSDK_PATH" \
 		build-qemu-wasm emconfigure /qemu/configure --static --target-list=x86_64-softmmu --cpu=wasm32 --cross-prefix= \
