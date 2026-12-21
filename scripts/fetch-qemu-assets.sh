@@ -28,6 +28,11 @@ QEMU_WASM_REPO="${QEMU_WASM_REPO:-https://github.com/ktock/qemu-wasm.git}"
 QEMU_WASM_COMMIT="${QEMU_WASM_COMMIT:-0ef7b4e2814b231705d8371dd7997f5b72e70baf}"
 # SDL2 is Emscripten's canvas backend for QEMU's VGA console and guest input.
 QEMU_WASM_SDL="${QEMU_WASM_SDL:-1}"
+# Optional Forge Inspector native probe (ABI v1). Requires the SDL build:
+# it records SDL input plus PS/2 enqueue/IRQ events into a static SPSC ring in
+# WASM memory and exports _forgen_inspector_info(). A stock artifact has no
+# export, so Forge.diagnostics reports the QEMU layer as `unsupported`.
+QEMU_WASM_INSPECTOR="${QEMU_WASM_INSPECTOR:-0}"
 VENDOR="$ROOT/vendor/qemu_wasm"
 GUEST="$VENDOR/guest"
 
@@ -36,6 +41,8 @@ mkdir -p "$VENDOR" "$GUEST"
 echo "== QEMU WASM artifact staging =="
 echo "Repo:    $QEMU_WASM_REPO"
 echo "Commit:  $QEMU_WASM_COMMIT"
+echo "SDL:     $QEMU_WASM_SDL"
+echo "Inspector probe: $QEMU_WASM_INSPECTOR"
 echo "Target:  $VENDOR"
 echo
 
@@ -83,12 +90,19 @@ fi
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 TMP="$(mktemp -d)"
 SRC="$TMP/qemu-wasm"
+# Docker Desktop needs a Windows path for bind mounts, and Git Bash/MSYS would
+# otherwise rewrite the container-side "/qemu" into "C:/Program Files/Git/qemu".
+if command -v cygpath >/dev/null 2>&1; then
+	SRC_DOCKER="$(cygpath -m "$SRC")"
+else
+	SRC_DOCKER="$SRC"
+fi
 cleanup() {
 	docker rm -f build-qemu-wasm >/dev/null 2>&1 || true
 	# Docker/meson may create root-owned files in the mounted source tree; clean via container.
 	if [[ -d "$SRC" ]] && command -v docker >/dev/null 2>&1; then
-		docker run --rm -v "$SRC":/qemu alpine sh -c 'rm -rf /qemu/* /qemu/.[!.]* /qemu/..?* 2>/dev/null || true' >/dev/null 2>&1 \
-			|| docker run --rm -v "$SRC":/qemu eos-forge-qemu-wasm-build sh -c 'rm -rf /qemu/* /qemu/.[!.]* /qemu/..?* 2>/dev/null || true' >/dev/null 2>&1 \
+		MSYS_NO_PATHCONV=1 docker run --rm -v "$SRC_DOCKER":/qemu alpine sh -c 'rm -rf /qemu/* /qemu/.[!.]* /qemu/..?* 2>/dev/null || true' >/dev/null 2>&1 \
+			|| MSYS_NO_PATHCONV=1 docker run --rm -v "$SRC_DOCKER":/qemu eos-forge-qemu-wasm-build sh -c 'rm -rf /qemu/* /qemu/.[!.]* /qemu/..?* 2>/dev/null || true' >/dev/null 2>&1 \
 			|| true
 	fi
 	chmod -R u+rwX "$TMP" >/dev/null 2>&1 || true
@@ -98,13 +112,20 @@ trap cleanup EXIT
 
 echo "Cloning $QEMU_WASM_REPO@$QEMU_WASM_COMMIT ..."
 # `--branch` only accepts refs; pinned SHAs need an explicit fetch.
-git clone --quiet --depth 1 "$QEMU_WASM_REPO" "$SRC"
+# Keep LF endings even when the host Git has core.autocrlf=true: QEMU's
+# /qemu/configure is executed by its shebang inside the Linux build container,
+# and a CRLF shebang makes exec fail with ENOENT.
+git clone --quiet --depth 1 -c core.autocrlf=false -c core.eol=lf "$QEMU_WASM_REPO" "$SRC"
 if [[ "$QEMU_WASM_COMMIT" != "master" && "$QEMU_WASM_COMMIT" != "main" ]]; then
 	git -C "$SRC" fetch --quiet --depth 1 origin "$QEMU_WASM_COMMIT"
 	git -C "$SRC" checkout --quiet --detach FETCH_HEAD
 fi
 
 if [[ "$NEED_QEMU_BUILD" == "1" ]]; then
+	if [[ "$QEMU_WASM_INSPECTOR" == "1" && "$QEMU_WASM_SDL" != "1" ]]; then
+		echo "error: QEMU_WASM_INSPECTOR=1 requires QEMU_WASM_SDL=1 (the probe records SDL input + PS/2)." >&2
+		exit 1
+	fi
 	# Patch upstream Dockerfile for moved/unstable zlib URL (zlib.net removes old releases).
 	# Use the stable GitHub release mirror / fossils path.
 	if grep -q 'https://zlib.net/zlib-$ZLIB_VERSION.tar.xz' "$SRC/Dockerfile"; then
@@ -469,13 +490,127 @@ with open(path, 'w', encoding='utf-8', newline='') as f:
     f.write(source)
 PY
 	fi
+	if [[ "$QEMU_WASM_INSPECTOR" == "1" ]]; then
+		echo "Patching QEMU sources with the Forge Inspector probe (QEMU_WASM_INSPECTOR=1) ..."
+		cp "$ROOT/scripts/qemu-inspector/forge-inspector.h" "$SRC/include/ui/forge-inspector.h"
+		cp "$ROOT/scripts/qemu-inspector/forge-inspector.c" "$SRC/ui/forge-inspector.c"
+		python3 - "$SRC" <<'PY'
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+
+def patch(rel, pairs):
+    path = src / rel
+    text = path.read_text(encoding='utf-8')
+    for old, new in pairs:
+        count = text.count(old)
+        if count != 1:
+            raise SystemExit(f'error: QEMU Inspector patch context in {rel} matched {count} times: {old[:70]!r}')
+        text = text.replace(old, new, 1)
+    path.write_text(text, encoding='utf-8', newline='')
+
+patch('ui/meson.build', [
+    ("  'clipboard.c',\n", "  'clipboard.c',\n  'forge-inspector.c',\n"),
+])
+
+patch('ui/sdl2-input.c', [
+    (
+        '''#include "trace.h"
+
+void sdl2_process_key(struct sdl2_console *scon,
+                      SDL_KeyboardEvent *ev)
+{
+    int qcode;
+    QemuConsole *con = scon->dcl.con;
+
+    if (ev->keysym.scancode >= qemu_input_map_usb_to_qcode_len) {
+        return;
+    }
+    qcode = qemu_input_map_usb_to_qcode[ev->keysym.scancode];
+    trace_sdl2_process_key(ev->keysym.scancode, qcode,
+                           ev->type == SDL_KEYDOWN ? "down" : "up");
+    qkbd_state_key_event(scon->kbd, qcode, ev->type == SDL_KEYDOWN);
+''',
+        '''#include "trace.h"
+#include "ui/forge-inspector.h"
+
+void sdl2_process_key(struct sdl2_console *scon,
+                      SDL_KeyboardEvent *ev)
+{
+    int qcode;
+    QemuConsole *con = scon->dcl.con;
+
+    if (ev->keysym.scancode >= qemu_input_map_usb_to_qcode_len) {
+        forgen_inspector_record_input(Q_KEY_CODE_UNMAPPED, 0,
+                                      ev->type == SDL_KEYDOWN, 0);
+        return;
+    }
+    qcode = qemu_input_map_usb_to_qcode[ev->keysym.scancode];
+    trace_sdl2_process_key(ev->keysym.scancode, qcode,
+                           ev->type == SDL_KEYDOWN ? "down" : "up");
+    /* Forge Inspector: native QEMU input observation, no JS calls here. */
+    forgen_inspector_record_input((uint32_t)qcode,
+                                  qcode != Q_KEY_CODE_UNMAPPED,
+                                  ev->type == SDL_KEYDOWN,
+                                  qcode != Q_KEY_CODE_UNMAPPED);
+    qkbd_state_key_event(scon->kbd, qcode, ev->type == SDL_KEYDOWN);
+''',
+    ),
+])
+
+patch('hw/input/ps2.c', [
+    (
+        '''#include "ui/console.h"
+#include "ui/input.h"
+#include "sysemu/reset.h"
+''',
+        '''#include "ui/console.h"
+#include "ui/input.h"
+#include "ui/forge-inspector.h"
+#include "sysemu/reset.h"
+''',
+    ),
+    (
+        '''/* keycode is the untranslated scancode in the current scancode set. */
+static void ps2_put_keycode(void *opaque, int keycode)
+''',
+        '''/* Forge Inspector: observe the keyboard-only PS/2 queue path. Never calls
+ * into JS from QEMU's pthread; writes two numeric records instead. */
+static void forge_ps2_queue_key(PS2State *ps, int scancode)
+{
+    int before = ps->queue.count;
+    int after;
+    int coalesced;
+
+    ps2_queue(ps, scancode);
+    after = ps->queue.count;
+    coalesced = before > 0;
+    forgen_inspector_record_ps2_enqueue((uint32_t)scancode, (uint32_t)after,
+                                        (uint32_t)coalesced);
+    if (after > before) {
+        forgen_inspector_record_ps2_irq((uint32_t)scancode, (uint32_t)after,
+                                        (uint32_t)coalesced);
+    }
+}
+
+/* keycode is the untranslated scancode in the current scancode set. */
+static void ps2_put_keycode(void *opaque, int keycode)
+''',
+    ),
+    ("ps2_queue(ps, translate_table[keycode] | 0x80);", "forge_ps2_queue_key(ps, translate_table[keycode] | 0x80);"),
+    ("ps2_queue(ps, translate_table[keycode]);", "forge_ps2_queue_key(ps, translate_table[keycode]);"),
+    ("ps2_queue(ps, keycode);", "forge_ps2_queue_key(ps, keycode);"),
+])
+PY
+	fi
 	echo "Building Docker image (qemu-wasm deps) ..."
 	docker build -t eos-forge-qemu-wasm-build - < "$SRC/Dockerfile"
 
 	echo "Starting build container ..."
 	docker rm -f build-qemu-wasm >/dev/null 2>&1 || true
 	# Mount as rw: meson may need to initialize subprojects (e.g. dtc) in the source tree.
-	docker run --rm -d --name build-qemu-wasm -v "$SRC":/qemu eos-forge-qemu-wasm-build >/dev/null
+	MSYS_NO_PATHCONV=1 docker run --rm -d --name build-qemu-wasm -v "$SRC_DOCKER":/qemu eos-forge-qemu-wasm-build >/dev/null
 
 	if [[ "$QEMU_WASM_SDL" == "1" ]]; then
 		# SDL2's Emscripten video driver hardcodes the target "#canvas". This
@@ -485,7 +620,7 @@ PY
 		# Teach the library to resolve "#canvas" to Module.canvas, which Forge
 		# sets to the canvas passed to vm.display.mount().
 		echo "Patching Emscripten HTML5 library to honour Module.canvas ..."
-		docker exec build-qemu-wasm python3 - <<'PY'
+		docker exec -i build-qemu-wasm python3 - <<'PY'
 path = '/emsdk/upstream/emscripten/src/library_html5.js'
 with open(path, encoding='utf-8') as f:
     source = f.read()
@@ -506,9 +641,112 @@ if 'QEMU_WASM_MODULE_CANVAS' not in source:
         f.write(source.replace(old, new, 1))
 PY
 	fi
+	if [[ "$QEMU_WASM_SDL" == "1" && "$QEMU_WASM_INSPECTOR" == "1" ]]; then
+		# Forge Inspector: instrument Emscripten's registerKeyEventCallback so
+		# the real keydown/keyup callback invocation on the browser main thread
+		# is observable from JS. The hook only calls optional Module callbacks;
+		# without them it is a no-op. It never calls WASM from the QEMU pthread.
+		echo "Patching Emscripten SDL2/HTML5 libraries with the Forge Inspector key hook ..."
+		docker exec -i build-qemu-wasm python3 - <<'PY'
+path = '/emsdk/upstream/emscripten/src/library_html5.js'
+with open(path, encoding='utf-8') as f:
+    source = f.read()
+if 'QEMU_WASM_INSPECTOR_HOOK' not in source:
+    old_handler = """    var keyEventHandlerFunc = (e) => {
+#if ASSERTIONS
+      assert(e);
+#endif
+"""
+    new_handler = """    var keyEventHandlerFunc = (e) => {
+      // QEMU_WASM_INSPECTOR_HOOK: observe the real Emscripten key callback on
+      // the browser main thread before SDL's callback is proxied to QEMU.
+      try {
+        if (typeof Module !== 'undefined' && typeof Module['forgenInspectorOnKey'] === 'function') {
+          Module['forgenInspectorOnKey'](e, eventTypeString, findEventTarget(target));
+        }
+      } catch (err) { /* Inspector must never interfere with input */ }
+#if ASSERTIONS
+      assert(e);
+#endif
+"""
+    old_return = """      handlerFunc: keyEventHandlerFunc,
+      useCapture
+    };
+    return JSEvents.registerOrRemoveHandler(eventHandler);
+  },
+
+  // In DOM capturing and bubbling sequence"""
+    new_return = """      handlerFunc: keyEventHandlerFunc,
+      useCapture
+    };
+    var forgenRegistered = JSEvents.registerOrRemoveHandler(eventHandler);
+    try {
+      if (typeof Module !== 'undefined' && typeof Module['forgenInspectorHookReady'] === 'function') {
+        Module['forgenInspectorHookReady']({ eventType: eventTypeString, target: eventHandler.target, useCapture: useCapture });
+      }
+    } catch (err) { /* Inspector must never interfere with input registration */ }
+    return forgenRegistered;
+  },
+
+  // In DOM capturing and bubbling sequence"""
+    if old_handler not in source:
+        raise SystemExit(f'error: could not find Emscripten keyEventHandlerFunc in {path}')
+    if old_return not in source:
+        raise SystemExit(f'error: could not find Emscripten key event registration in {path}')
+    source = source.replace(old_handler, new_handler, 1).replace(old_return, new_return, 1)
+    with open(path, 'w', encoding='utf-8', newline='') as f:
+        f.write(source)
+
+# Emscripten's SDL2 port (QL library_sdl.js) does NOT use HTML5's
+# registerKeyEventCallback: it registers SDL.receiveEvent directly on
+# Module.keyboardListeningElement (document by default). QEMU's -display sdl
+# goes through SDL2, so observe the real SDL2 event callback there as well.
+sdl_path = '/emsdk/upstream/emscripten/src/library_sdl.js'
+with open(sdl_path, encoding='utf-8') as f:
+    sdl = f.read()
+if 'QEMU_WASM_INSPECTOR_SDL2_HOOK' not in sdl:
+    old_receive = """    receiveEvent: (event) => {
+      function unpressAllPressedKeys() {
+"""
+    new_receive = """    receiveEvent: (event) => {
+      // QEMU_WASM_INSPECTOR_SDL2_HOOK: observe the real Emscripten SDL2 event
+      // callback on the browser main thread before SDL forwards it to QEMU.
+      try {
+        if (typeof Module !== 'undefined' && typeof Module['forgenInspectorOnKey'] === 'function') {
+          Module['forgenInspectorOnKey'](event, event.type, SDL.forgenInspectorKeyboardTarget || document);
+        }
+      } catch (err) { /* Inspector must never interfere with input */ }
+      function unpressAllPressedKeys() {
+"""
+    old_listen = """      var keyboardListeningElement = Module['keyboardListeningElement'] || document;
+      keyboardListeningElement.addEventListener("keydown", SDL.receiveEvent);
+"""
+    new_listen = """      var keyboardListeningElement = Module['keyboardListeningElement'] || document;
+      SDL.forgenInspectorKeyboardTarget = keyboardListeningElement;
+      try {
+        if (typeof Module !== 'undefined' && typeof Module['forgenInspectorHookReady'] === 'function') {
+          Module['forgenInspectorHookReady']({ eventType: 'keydown', target: keyboardListeningElement, useCapture: false });
+        }
+      } catch (err) { /* Inspector must never interfere with input registration */ }
+      keyboardListeningElement.addEventListener("keydown", SDL.receiveEvent);
+"""
+    if old_receive not in sdl:
+        raise SystemExit(f'error: could not find SDL.receiveEvent in {sdl_path}')
+    if old_listen not in sdl:
+        raise SystemExit(f'error: could not find SDL keyboard listener registration in {sdl_path}')
+    sdl = sdl.replace(old_receive, new_receive, 1).replace(old_listen, new_listen, 1)
+    with open(sdl_path, 'w', encoding='utf-8', newline='') as f:
+        f.write(sdl)
+PY
+	fi
 
 	echo "Configuring + building qemu-system-x86_64 (this takes a while) ..."
 	EXTRA_CFLAGS="-O3 -g -Wno-error=unused-command-line-argument -matomics -mbulk-memory -DNDEBUG -DG_DISABLE_ASSERT -D_GNU_SOURCE -sASYNCIFY=1 -pthread -sPROXY_TO_PTHREAD=1 -sFORCE_FILESYSTEM -sALLOW_TABLE_GROWTH -sTOTAL_MEMORY=2300MB -sWASM_BIGINT -sMALLOC=mimalloc --js-library=/build/node_modules/xterm-pty/emscripten-pty.js -sEXPORT_ES6=1 -sASYNCIFY_IMPORTS=ffi_call_js"
+	if [[ "$QEMU_WASM_INSPECTOR" == "1" ]]; then
+		# Native SPSC ring + Emscripten HTML5 key callback hook. Both flags are
+		# compiled in: the JS side only activates when Forge.diagnostics attaches.
+		EXTRA_CFLAGS="$EXTRA_CFLAGS -DFORGE_INSPECTOR=1 -DFORGE_INSPECTOR_EMSCRIPTEN_HOOK=1"
+	fi
 	# Keep flags identical to upstream's x86_64 example. Extra flags such as
 	# --with-coroutine=fiber change timer/coroutine behaviour and prevent the
 	# guest kernel from completing PIT/TSC calibration.
@@ -518,14 +756,20 @@ PY
 	fi
 	# sdl2-config lives in Emscripten's sysroot/bin; QEMU's configure uses it
 	# to discover the SDL2 port (which provides the canvas framebuffer).
-	docker exec \
-		-e PATH="/emsdk/upstream/emscripten/cache/sysroot/bin:/emsdk:/emsdk/upstream/emscripten:/emsdk/node/16.20.0_64bit/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+	# Git Bash/MSYS rewrites `-e PATH=/emsdk/...` into a Windows path, which
+	# makes `emconfigure` disappear inside the container. Disable argument
+	# conversion for the docker exec calls so PATH and /qemu paths stay POSIX.
+	EMSDK_PATH="/emsdk/upstream/emscripten/cache/sysroot/bin:/emsdk:/emsdk/upstream/emscripten:/emsdk/node/16.20.0_64bit/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	MSYS_NO_PATHCONV=1 docker exec \
+		-e PATH="$EMSDK_PATH" \
 		build-qemu-wasm emconfigure /qemu/configure --static --target-list=x86_64-softmmu --cpu=wasm32 --cross-prefix= \
 		--without-default-features --enable-system "${SDL_OPTION[@]}" \
 		--extra-cflags="$EXTRA_CFLAGS" --extra-cxxflags="$EXTRA_CFLAGS" \
 		--extra-ldflags="-sEXPORTED_RUNTIME_METHODS=getTempRet0,setTempRet0,addFunction,removeFunction,TTY,FS"
 
-	docker exec build-qemu-wasm emmake make -j"$JOBS" qemu-system-x86_64
+	MSYS_NO_PATHCONV=1 docker exec \
+		-e PATH="$EMSDK_PATH" \
+		build-qemu-wasm emmake make -j"$JOBS" qemu-system-x86_64
 
 	echo "Copying artifacts ..."
 	# Emscripten output names can vary by version/options; copy what exists.
@@ -533,6 +777,31 @@ PY
 	docker cp build-qemu-wasm:/build/qemu-system-x86_64 "$VENDOR/qemu-system-x86_64.js" 2>/dev/null || \
 		docker cp build-qemu-wasm:/build/qemu-system-x86_64.js "$VENDOR/qemu-system-x86_64.js"
 	docker cp build-qemu-wasm:/build/qemu-system-x86_64.worker.js "$VENDOR/qemu-system-x86_64.worker.js" 2>/dev/null || true
+	if [[ "$QEMU_WASM_INSPECTOR" == "1" ]]; then
+		# Provenance is copied to dist/machine/ by scripts/build-dist.sh so a
+		# deployed build can be checked against the exact WASM bytes.
+		WASM_SHA="$(sha256sum "$VENDOR/qemu-system-x86_64.wasm" | awk '{print $1}')"
+		JS_SHA="$(sha256sum "$VENDOR/qemu-system-x86_64.js" | awk '{print $1}')"
+		WASM_BYTES="$(stat -c%s "$VENDOR/qemu-system-x86_64.wasm")"
+		JS_BYTES="$(stat -c%s "$VENDOR/qemu-system-x86_64.js")"
+		cat > "$VENDOR/inspector-provenance.json" <<JSON
+{
+  "schema": "forge-inspector.native-provenance/v1",
+  "abiVersion": 1,
+  "magic": "FINP",
+  "qemuWasmCommit": "$QEMU_WASM_COMMIT",
+  "buildFlag": "QEMU_WASM_INSPECTOR=1",
+  "defines": ["FORGE_INSPECTOR=1", "FORGE_INSPECTOR_EMSCRIPTEN_HOOK=1"],
+  "artifacts": {
+    "qemu-system-x86_64.wasm": { "sha256": "$WASM_SHA", "bytes": $WASM_BYTES },
+    "qemu-system-x86_64.js": { "sha256": "$JS_SHA", "bytes": $JS_BYTES }
+  }
+}
+JSON
+	else
+		# Never leave provenance from an older inspector build next to a stock build.
+		rm -f "$VENDOR/inspector-provenance.json"
+	fi
 else
 	echo "QEMU artifacts already present; skipping emulator build."
 fi

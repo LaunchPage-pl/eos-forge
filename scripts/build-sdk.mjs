@@ -13,14 +13,21 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const out = path.resolve(process.argv[2] || path.join(root, 'dist'));
-const runtime = (await readFile(path.join(root, 'js', 'forge-runtime.js'), 'utf8')).trim();
+const readSource = (name) => readFile(path.join(root, 'js', name), 'utf8').then((text) => text.trim());
+// Order matters: the Inspector Core and built-in modules are plain top-level
+// functions in the same bundled scope as createForge(), so the public SDK
+// stays one dependency-free file with no extra fetch/CSP requirement.
+const runtime = await readSource('forge-runtime.js');
+const inspectorCore = await readSource('inspector-core.js');
+const inspectorKeyboard = await readSource('inspector-keyboard.js');
+const bundle = `${runtime}\n\n${inspectorCore}\n\n${inspectorKeyboard}`;
 
 const esmHeader = `/* Forge - Launch machine on your page for free. */
-/* Generated from js/forge-runtime.js by scripts/build-sdk.mjs. */
+/* Generated from js/forge-runtime.js + js/inspector-core.js + js/inspector-keyboard.js by scripts/build-sdk.mjs. */
 `;
 
 const esm = `${esmHeader}
-${runtime}
+${bundle}
 
 const Forge = createForge(import.meta.url);
 if (typeof globalThis !== 'undefined') globalThis.Forge = Forge;
@@ -28,7 +35,7 @@ export default Forge;
 `;
 
 const classic = `/* Forge - Launch machine on your page for free. */
-/* Generated from js/forge-runtime.js by scripts/build-sdk.mjs. */
+/* Generated from js/forge-runtime.js + js/inspector-core.js + js/inspector-keyboard.js by scripts/build-sdk.mjs. */
 (function () {
 	'use strict';
 	var scriptUrl = (function () {
@@ -44,7 +51,7 @@ const classic = `/* Forge - Launch machine on your page for free. */
 		return 'http://localhost/forge.js';
 	})();
 
-${runtime}
+${bundle}
 
 	var Forge = createForge(scriptUrl);
 	if (typeof globalThis !== 'undefined') globalThis.Forge = Forge;

@@ -7,14 +7,18 @@ static JS file published at `/forge.js`, `/forge.global.js` and `/forge.esm.js`
 that isolates the application from the internal ABI and enforces the
 `forge-system/v1` schema.
 
-QEMU WASM is the **only** backend. There is no backend selection, no built-in
-emulator and no canvas — the `examples/basic` example is headless (`-nographic`)
-and shows guest serial output in a `<pre>`.
+QEMU WASM is the **only** backend: there is no backend selection and no built-in
+emulator. The development host API is headless (`-nographic`) — the
+`examples/basic` example shows guest serial output in a `<pre>` — but the public
+Forge SDK can mount a real SDL2 `<canvas>` framebuffer with
+`vm.display.mount(canvas)` (`examples/forge`). Keyboard delivery from that canvas
+into the guest PS/2 path is not yet verified end-to-end.
 
 For EFI Shell, the default UEFI firmware is Das U-Boot, loaded as a ROM through
-`-bios`; OVMF pflash remains an alternative compatibility path. An interactive
-EFI Shell prompt and a real command are **not yet confirmed**; see
-[FIRMWARE.md](FIRMWARE.md).
+`-bios`; OVMF pflash remains an alternative compatibility path. The storage-free
+QFW **serial** path has a confirmed `Shell>` prompt and a working `ver` command.
+The FAT-disk path and interactive keyboard input on the canvas remain unverified;
+see [FIRMWARE.md](FIRMWARE.md).
 
 ## Layer map
 
@@ -28,6 +32,8 @@ flowchart LR
     subgraph SDK["Public Forge SDK"]
         FORGE["forge.js / forge.global.js<br/>Forge.create + vm.*"]
         SCHEMA["forge-system/v1<br/>validation + limits"]
+        DIAG["Forge.diagnostics<br/>keyboard probe (P0)"]
+        DEVTOOLS["devtools.js<br/>static DevTools bootstrap"]
     end
 
     subgraph HOST["Host API — JavaScript"]
@@ -54,6 +60,9 @@ flowchart LR
 
     APP --> FORGE
     BROWSER --> FORGE
+    BROWSER -. "DevTools console" .-> DEVTOOLS
+    DEVTOOLS -. "wraps" .-> DIAG
+    DIAG -. "observes" .-> FORGE
     FORGE --> SCHEMA
     SCHEMA -->|"configText + /machine/ paths"| ENTRY
     ENTRY -->|"eos_config_validate / eos_machine_*"| ABI
@@ -149,24 +158,29 @@ flowchart LR
     EMSDK --> WASM["build/eos-forge.wasm"]
     MOCK["tests/fixtures/mock-qemu-module.mjs"] --> TEST["tests/host.test.mjs"]
     WASM --> TEST
-    TEST --> RESULT["4/4: ABI lifecycle without QEMU boot"]
     SDK["js/forge-runtime.js"] --> BUILD["scripts/build-sdk.mjs → dist/"]
     BUILD --> SDKTEST["tests/forge.test.mjs"]
-    SDKTEST --> SDKRESULT["10/10: SDK + static distribution"]
+    BUILD --> INSPECTORTEST["tests/inspector.test.mjs"]
+    TEST --> RESULT["npm test: host + SDK + Inspector"]
+    SDKTEST --> RESULT
+    INSPECTORTEST --> RESULT
+    RESULT --> TOTAL["63/63 Node tests reported"]
     ASM["tests/fixtures/boot.asm"] --> NASM["nasm -f bin"]
     NASM --> FLP["tests/fixtures/boot.flp (legacy)"]
 
     classDef source fill:#e8f5e9,stroke:#2e7d32
     classDef artifact fill:#e3f2fd,stroke:#1565c0
     classDef result fill:#fff3e0,stroke:#ef6c00
-    class SRC,MOCK,ASM,SDK,BUILD,SDKTEST source
+    class SRC,MOCK,ASM,SDK,BUILD,SDKTEST,INSPECTORTEST source
     class WASM,FLP artifact
-    class RESULT,SDKRESULT result
+    class TEST,RESULT,TOTAL result
 ```
 
 Host tests use an emulator mock, so the full ABI lifecycle can be tested in Node
 without WebAssembly threads and `SharedArrayBuffer`. Real guest boot is verified
-manually in the browser with `npm run debug:win` / `npm run debug`.
+manually in the browser with `npm run debug:win` / `npm run debug`; the Inspector
+Node suite (`npm run test:inspector`) passes, but the full keyboard end-to-end
+chain remains unverified (see [INSPECTOR.md](INSPECTOR.md)).
 
 ## Why this split
 
@@ -186,4 +200,4 @@ Public `vm.fs.readdir()` / `vm.fs.getFile()` always reject with
 `ForgeUnsupportedError` — the QEMU backend does not implement 9p. See
 [ABI.md](ABI.md#filesystem-bridge-9p--validator-only).
 
-See also: [IMPLEMENTATION.md](IMPLEMENTATION.md), [GETTING_STARTED.md](GETTING_STARTED.md), [ABI.md](ABI.md), [public SDK documentation](index.html).
+See also: [IMPLEMENTATION.md](IMPLEMENTATION.md), [GETTING_STARTED.md](GETTING_STARTED.md), [ABI.md](ABI.md), [INSPECTOR.md](INSPECTOR.md), [native-probe-abi.md](native-probe-abi.md), [public SDK documentation](index.html).

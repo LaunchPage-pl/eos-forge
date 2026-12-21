@@ -73,6 +73,15 @@ function createForge(entryUrl) {
 		return proto === Object.prototype || proto === null;
 	}
 
+	// Additive diagnostics namespace. Core and built-in modules are concatenated
+	// next to this runtime by scripts/build-sdk.mjs, so the public SDK remains
+	// one dependency-free file and still works in Node tests.
+	const diagnostics = createForgeDiagnostics({
+		ForgeError, isPlainObject, version: VERSION, isNode: IS_NODE,
+	});
+	registerForgeKeyboardInspector(diagnostics);
+	const diagnosticsInternal = diagnostics[Symbol.for('forge.diagnostics.internal')];
+
 	function isLoopback(hostname) {
 		return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1';
 	}
@@ -505,6 +514,7 @@ function createForge(entryUrl) {
 			this._raw = raw;
 			this._system = system;
 			this._context = context;
+			this._vmId = diagnosticsInternal.registerVm(this);
 			this._started = false;
 			this._listeners = new Map();
 			this._displayTarget = null;
@@ -580,6 +590,7 @@ function createForge(entryUrl) {
 				void Promise.resolve(this._raw.mount('display', element)).catch((error) => {
 					this.emit('warning', `display attach failed: ${error.message}`);
 				});
+				diagnosticsInternal.notifyDisplayChange(this);
 				return this;
 			}
 
@@ -616,6 +627,7 @@ function createForge(entryUrl) {
 		}
 
 		_unmountDisplay() {
+			const hadDisplay = Boolean(this._displayTarget || this._displayCanvas);
 			if (this._displayUnsubscribe) this._displayUnsubscribe();
 			this._displayUnsubscribe = null;
 			if (this._displayFlush !== null && typeof cancelAnimationFrame === 'function' && this._displayFlush !== true) {
@@ -624,6 +636,7 @@ function createForge(entryUrl) {
 			this._displayFlush = null;
 			this._displayTarget = null;
 			this._displayCanvas = null;
+			if (hadDisplay) diagnosticsInternal.notifyDisplayChange(this);
 			return this;
 		}
 
@@ -711,12 +724,17 @@ function createForge(entryUrl) {
 		}
 
 		async destroy() {
+			diagnosticsInternal.onVmDestroying(this);
 			this._unmountDisplay();
 			for (const [name, entries] of this._listeners) {
 				for (const entry of entries) entry.unsubscribe?.();
 				this._listeners.delete(name);
 			}
-			await this._raw.destroy();
+			try {
+				await this._raw.destroy();
+			} finally {
+				diagnosticsInternal.onVmDestroyed(this);
+			}
 			return this;
 		}
 	}
@@ -775,8 +793,12 @@ function createForge(entryUrl) {
 		version: VERSION,
 		create,
 		validateSystem,
+		diagnostics,
 		engines: Object.freeze(Object.keys(ENGINES)),
-		errors: Object.freeze({ ForgeError, ForgeConfigError, ForgeResourceError, ForgeUnsupportedError }),
+		errors: Object.freeze({
+			ForgeError, ForgeConfigError, ForgeResourceError, ForgeUnsupportedError,
+			ForgeDiagnosticsError: diagnostics.errors.ForgeDiagnosticsError,
+		}),
 		limit: Object.freeze({ systemBytes: SYSTEM_MAX_BYTES, resources: RESOURCE_LIMITS }),
 		_internal: Object.freeze({ fetchLimited, safeUrl, encoder, decoder }),
 	});

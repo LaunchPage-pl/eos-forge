@@ -53,12 +53,13 @@ Optionally, `vgabios-stdvga.bin` is attached as an option ROM.
 }
 ```
 
-This is the target EFI Shell configuration being introduced in parallel in
-`systems/efi-shell.json`: U-Boot as the default UEFI backend, a FAT superfloppy
-disk in `media`, and `transport: "modern"`. OVMF pflash is only an alternative
-compatibility path. The GPT image described in section 3 remains available for
-tests. This describes the intended configuration, not a confirmed boot: the EFI
-Shell prompt and a real command are still unverified.
+This is the FAT-disk EFI Shell configuration in `systems/efi-shell.json`:
+U-Boot as the default UEFI backend, a FAT superfloppy disk in `media`, and
+`transport: "modern"`. OVMF pflash is only an alternative compatibility path.
+The GPT image described in section 3 remains available for tests. This FAT-disk
+path is **not a confirmed boot**: its block-device reads fail in this qemu-wasm
+build (section 4). A working `Shell>` prompt is confirmed on the separate
+storage-free QFW serial path (section 5).
 
 Validation (`forge-system/v1` in `js/forge-runtime.js` + `systems/schema.json`):
 
@@ -164,14 +165,17 @@ through AHCI in qemu-wasm.
 The EFI Shell used is a real EFI application (not an emulation, not a synthetic
 test).
 
-## 4. Runtime verification status (as of 2026-12-19)
+## 4. FAT-disk path: runtime verification status (as of 2026-12-19)
 
-Results from real QEMU WASM in a browser (CDP/Chrome, canvas mounted before
-`vm.start()`):
+The results below are **historical**: they describe the FAT-disk U-Boot path
+before the QFW and canvas/VBE work. Current confirmed behaviour is in sections 5
+and 6. Results from real QEMU WASM in a browser (CDP/Chrome, canvas mounted
+before `vm.start()`):
 
 ### What works
 
-- `npm test` passes (21/21, including firmware, IDE and provenance tests).
+- `npm test` passes (63/63 Node tests reported across host, SDK and Inspector
+  suites, including firmware, IDE and provenance tests).
 - U-Boot `v2024.10` **boots** as `-bios` in QEMU WASM: SPL reports
   `Video: 1024x768x32`, and U-Boot proper reaches `Hit any key to stop
   autoboot` and the console. After disabling `CONFIG_SPL_VIDEO` and enlarging
@@ -263,7 +267,7 @@ confirms it.
 
 The block-device paths above remain historical. A storage-free path now boots
 the real EFI Shell in the browser: U-Boot reads the Shell from QEMU fw_cfg.
-The probe is serial-only (`-nographic`), so it does not mount a canvas.
+The QFW system is serial-only (`-nographic`), so it does not mount a canvas.
 
 - `scripts/build-uboot-qfw-firmware.sh` verifies the stock `u-boot-x86_64.rom`
   (`1f63ce8fd2dab5ef4aa9b92b6ddb4638724a0ece190c53576bf2082a2e693afe`) and
@@ -284,7 +288,9 @@ The probe is serial-only (`-nographic`), so it does not mount a canvas.
   `FW_CFG_KERNEL_DATA`; `qfw load` copies it to `0x1000400`, and `bootefi`
   starts it with explicit size `0x11c000`.
 - `systems/efi-shell-uboot-qfw-probe.json` wires that kernel and ROM with no
-  block media. `examples/forge/uboot-qfw-probe.html` is the diagnostic page.
+  block media. It remains a serial-only diagnostic system definition, not an
+  example page; the shipped example is the canvas demo in
+  `examples/forge/index.html`.
 - Browser serial transcript captured from `vm.on('serial')` (the actual EDK2
   prompt is `Shell>`, not `EFI Shell>`; the prompt ends with a space):
 
@@ -302,7 +308,28 @@ shares one initialization promise per machine (no duplicate QEMU instance) and
 burst). `npm run build:dist` regenerates the QFW artifacts when the pinned
 inputs are present and copies them into `dist/machine/firmware/`.
 
-## 6. License and distribution
+## 6. Canvas/VBE variant (experimental)
+
+`systems/efi-shell-canvas-vga.json` is the canvas counterpart of the QFW probe:
+the same storage-free fw_cfg Shell payload with a U-Boot ROM built by
+`scripts/build-uboot-qfw-vga-firmware.sh` (`CONFIG_VIDEO_BOCHS=y`, 1024x768x32,
+EFI GOP). The guest framebuffer is copied from QEMU's VGA surface into the
+`<canvas>` mounted by `examples/forge/index.html`.
+
+Status:
+
+- A non-empty framebuffer / GOP mode is reported for this variant, and serial
+  diagnostics indicate the `Shell>` prompt renders on the canvas. The exact
+  browser transcript or screenshot is **not stored in the repository**, so treat
+  the visible canvas prompt as reported rather than independently documented.
+- **Interactive keyboard input is not verified.** There is no proven full
+  `DOM keydown → Emscripten/SDL2 → QEMU input → PS/2 enqueue → IRQ1` chain with
+  a `KEY_PATH_OBSERVED` finding. The text in `examples/forge/index.html`
+  describing key forwarding states the intended path, not a verified result.
+  Use `Forge.diagnostics` (see [INSPECTOR.md](INSPECTOR.md)) to investigate;
+  the stock QEMU WASM build reports `unsupported` (`QEMU_PROBE_UNAVAILABLE`).
+
+## 7. License and distribution
 
 - Das U-Boot: **GPL-2.0+** (upstream `Licenses/`). The ROM is built from source
   and may be distributed as a separate firmware component; the distributor must

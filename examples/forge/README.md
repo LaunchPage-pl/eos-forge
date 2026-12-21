@@ -1,57 +1,36 @@
-# Forge SDK examples
+# Forge SDK example
 
-Two static pages that use the **public Forge SDK** instead of the internal host
-API:
+This folder contains the single supported public-SDK demo page.
 
-| Page | Loader | Shows |
+| File | How it loads | What it shows |
 | --- | --- | --- |
-| `index.html` | `import Forge from '/forge.js'` (ES module) | `Forge.create`, lifecycle controls, events, real canvas framebuffer via `display.mount`, filesystem capability limits |
-| `classic.html` | `<script src="/forge.global.js">` → `window.Forge` | The same SDK from a classic script without `type="module"` |
+| `index.html` | `import Forge from '/forge.js'` (ES module) | `Forge.create()`, lifecycle controls, a real canvas framebuffer, and a serial-output log for diagnostics |
 
-Both use the canonical absolute paths `/forge.js`, `/forge.global.js` and
-`/systems/linux.json`, so they work from any page served at the site root.
+`index.html` loads the public system definition `/systems/efi-shell-canvas-vga.json`.
+It does **not** import `src/*` or the dev host API, so the same flow works from
+the `dist/` output.
 
-A third page, `uboot-qfw-probe.html`, is a serial-only diagnostic for the QFW
-EFI Shell path (`systems/efi-shell-uboot-qfw-probe.json`, no canvas). It exposes
-`window.__snap()` and `window.__send(text, delayMs)` for paced serial input.
+The demo boots a Das U-Boot QFW firmware with a Bochs VBE 1024x768x32 framebuffer
+(built by `scripts/build-uboot-qfw-vga-firmware.sh`) and renders the guest
+framebuffer into `<canvas id="screen">`. The log below the canvas mirrors serial
+output for diagnostics only. Das U-Boot is the default UEFI backend for EFI
+Shell; OVMF pflash is an alternative compatibility path.
 
-`efi-shell-canvas-vga.html` is the canvas variant: it loads
-`systems/efi-shell-canvas-vga.json`, mounts `<canvas id="screen">`, and boots
-the Bochs VBE 1024x768x32 U-Boot QFW ROM produced by
-`scripts/build-uboot-qfw-vga-firmware.sh`. Click the canvas and type at the
-`Shell>` prompt; SDL2 delivers keyboard events from `#screen` to the guest, so
-no serial-input helper is involved. The serial log below the canvas is
-diagnostic only.
+**Verification status:** the QFW *serial* path is confirmed to reach a real
+`Shell>` prompt (see `systems/efi-shell-uboot-qfw-probe.json` and
+`docs/FIRMWARE.md`). For this canvas/VBE variant, keyboard input from
+`#screen` through SDL2 to the guest PS/2 driver is **not yet verified** — the
+page states the intended input path, but no full end-to-end test has confirmed
+it. Do not treat typing at the prompt as a proven capability; see
+`docs/INSPECTOR.md` for the diagnostics used to investigate it.
 
-## Run locally
+## Running locally
 
 ```bash
-npm run build:dist   # builds dist/ including these examples
-npm run serve:dist   # serves dist/ with COOP/COEP + WASM MIME type
-# open http://127.0.0.1:8080/examples/forge/
+npm run qemu-assets   # one time: QEMU WASM + guest (Docker + network)
+npm run build:dist
+npm run serve:dist    # http://127.0.0.1:8080, with COOP/COEP + WASM MIME headers
 ```
 
-`npm run qemu-assets` must have produced `vendor/qemu_wasm/` at least once;
-otherwise `linux.json` is staged as a template and no guest can boot.
-
-## Use from an external website
-
-Publish `dist/` as `https://forge.launchpage.pl/`, then embed Forge on any
-other HTTPS origin:
-
-```html
-<script type="module">
-  import Forge from "https://forge.launchpage.pl/forge.js";
-  const vm = await Forge.create({
-    system: "https://forge.launchpage.pl/systems/linux.json"
-  });
-  // Mount a <canvas> before start() for the real VGA framebuffer.
-  vm.display.mount(document.querySelector("#screen"));
-  await vm.start();
-</script>
-```
-
-For classic scripts use `https://forge.launchpage.pl/forge.global.js`. The
-embedding page must send `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp` for QEMU's pthread/`SharedArrayBuffer`
-build, and the static host must send CORS/CORP headers (see `dist/_headers`).
+Then open `http://127.0.0.1:8080/examples/forge/`. For the headless development
+example with a plain serial console, see `examples/basic/index.html`.

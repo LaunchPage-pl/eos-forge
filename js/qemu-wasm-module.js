@@ -56,6 +56,14 @@ export default class QemuMachine {
 		this._running = false;
 		this._pty = null;
 		this._initPromise = null;
+		// Forge Inspector additive state. None of this calls into WASM from the
+		// render loop or QEMU's pthread; native memory is read only on demand
+		// from the browser main thread.
+		this._inspectorListeners = new Set();
+		this._emscriptenHookRegistrations = [];
+		this._nativeDescriptor = null;
+		this._nativeHookFlag = false;
+		this._ptyInput = { count: 0, lastAt: 0 };
 	}
 
 	add_listener(name, fn) {
@@ -72,6 +80,190 @@ export default class QemuMachine {
 			try { fn(detail); } catch (e) { console.error('[qemu-wasm-module] listener error', name, e); }
 		}
 	}
+
+	add_inspector_event_listener(fn) {
+		if (typeof fn !== 'function') return () => {};
+		this._inspectorListeners.add(fn);
+		return () => this._inspectorListeners.delete(fn);
+	}
+
+	_emitInspector(payload) {
+		for (const fn of [...this._inspectorListeners]) {
+			try { fn(payload); } catch (_) { /* Inspector listeners are isolated */ }
+		}
+	}
+
+	_handleInspectorHookReady(registration) {
+		try {
+			const target = registration && registration.target;
+			let targetKind = 'other';
+			if (typeof window !== 'undefined' && target === window) targetKind = 'window';
+			else if (typeof document !== 'undefined' && target === document) targetKind = 'document';
+			else if (target && String(target.tagName || '').toLowerCase() === 'canvas') targetKind = 'canvas';
+			const entry = {
+				eventType: registration && typeof registration.eventType === 'string' ? registration.eventType : 'unknown',
+				target: targetKind,
+				useCapture: Boolean(registration && registration.useCapture),
+			};
+			const duplicate = this._emscriptenHookRegistrations.some((item) =>
+				item.eventType === entry.eventType && item.target === entry.target && item.useCapture === entry.useCapture);
+			if (!duplicate) {
+				this._emscriptenHookRegistrations.push(entry);
+				while (this._emscriptenHookRegistrations.length > 8) this._emscriptenHookRegistrations.shift();
+			}
+			this._emitInspector({ kind: 'emscripten-hook-ready', registration: entry });
+		} catch (_) { /* never break Emscripten's SDL2 registration */ }
+	}
+
+	_handleInspectorKey(domEvent, eventType, target) {
+		try {
+			const canvas = this._canvasFromScreen();
+			const type = typeof eventType === 'string' ? eventType : (domEvent && domEvent.type) || 'keydown';
+			let listenerTarget = 'other';
+			if (target === canvas) listenerTarget = 'canvas';
+			else if (typeof window !== 'undefined' && target === window) listenerTarget = 'window';
+			else if (typeof document !== 'undefined' && target === document) listenerTarget = 'document';
+			const sourceTs = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+				? performance.now() : Date.now();
+			this._emitInspector({
+				kind: 'emscripten-key',
+				domEvent,
+				eventType: type,
+				listenerTarget,
+				targetIsMountedCanvas: Boolean(target && canvas && target === canvas),
+				isTrusted: Boolean(domEvent && domEvent.isTrusted),
+				keyCode: Number(domEvent && domEvent.keyCode) || 0,
+				which: Number(domEvent && domEvent.which) || 0,
+				repeat: Boolean(domEvent && domEvent.repeat),
+				callbackResult: 'invoked',
+				sourceTs,
+				sourceClock: 'performance.now',
+			});
+		} catch (_) { /* observation must never affect key delivery */ }
+	}
+
+	inspectorEmscripten() {
+		if (this.ready && !this._nativeDescriptor) {
+			try { this.inspectorNative(); } catch (_) { /* optional */ }
+		}
+		return {
+			// Hook presence is reported only from the callback registration we
+			// actually observed on the main thread, never guessed from a build flag.
+			hookPresent: this._emscriptenHookRegistrations.length > 0,
+			registrations: this._emscriptenHookRegistrations.map((item) => ({ ...item })),
+			wrapper: true,
+		};
+	}
+
+	// Read-only bridge to the native QEMU_WASM_INSPECTOR SPSC ring. The exported
+	// header pointer is resolved once on the main thread after the module loads;
+	// records are copied into JS only when Core polls. If the artifact has no
+	// valid ABI v1 header the descriptor is explicitly unavailable.
+	inspectorNative() {
+		if (!this.ready || !this.module) {
+			return {
+				available: false, reason: 'MODULE_NOT_READY', info: null,
+				read: () => null, setEnabled: () => {},
+			};
+		}
+		if (this._nativeDescriptor) return this._nativeDescriptor;
+		const M = this.module;
+		const unavailable = (reason, info = null) => {
+			const descriptor = { available: false, reason, info, read: () => null, setEnabled: () => {} };
+			this._nativeDescriptor = descriptor;
+			return descriptor;
+		};
+		if (typeof M._forgen_inspector_info !== 'function') return unavailable('EXPORT_MISSING');
+		let headerPtr = 0;
+		try { headerPtr = Number(M._forgen_inspector_info()) >>> 0; }
+		catch (error) { return unavailable('EXPORT_THREW', { error: String(error?.message || error).slice(0, 120) }); }
+		const u32 = M.HEAPU32;
+		const u8 = M.HEAPU8;
+		if (!headerPtr || !u32 || !u8 || headerPtr + 64 > u8.length || (headerPtr & 3) !== 0) {
+			return unavailable('BAD_HEADER_POINTER');
+		}
+		const h = headerPtr >>> 2;
+		const magic = u32[h] >>> 0;
+		const abiVersion = u32[h + 1] >>> 0;
+		const headerSize = u32[h + 2] >>> 0;
+		const flags = u32[h + 3] >>> 0;
+		const capacity = u32[h + 4] >>> 0;
+		const recordSize = u32[h + 5] >>> 0;
+		const recordsPtr = u32[h + 6] >>> 0;
+		const info = { magic, abiVersion, headerSize, flags, capacity, recordSize, recordsPtr, headerPtr };
+		if (magic !== 0x504E4946) return unavailable('MAGIC_MISMATCH', info);
+		if (abiVersion !== 1) return unavailable('ABI_VERSION_MISMATCH', info);
+		if (headerSize < 64 || recordSize !== 64) return unavailable('HEADER_SHAPE_MISMATCH', info);
+		if (!capacity || capacity > (1 << 20) || (capacity & (capacity - 1)) !== 0) return unavailable('BAD_CAPACITY', info);
+		if (!recordsPtr || (recordsPtr & 3) !== 0) return unavailable('BAD_RECORDS_POINTER', info);
+		// Static ring storage must fit the module's current linear memory.
+		if (recordsPtr + capacity * recordSize > u8.length) return unavailable('RING_OUT_OF_BOUNDS', info);
+		this._nativeHookFlag = Boolean(flags & 2);
+		const useAtomics = (buffer) => typeof SharedArrayBuffer !== 'undefined' && buffer instanceof SharedArrayBuffer && typeof Atomics !== 'undefined';
+		const loadWord = (arr, index) => {
+			if (useAtomics(arr.buffer)) return Atomics.load(arr, index) >>> 0;
+			return arr[index] >>> 0;
+		};
+		const storeWord = (arr, index, value) => {
+			value = value >>> 0;
+			if (useAtomics(arr.buffer)) Atomics.store(arr, index, value);
+			else arr[index] = value;
+		};
+		const machine = this;
+		const descriptor = {
+			available: true,
+			reason: null,
+			info: {
+				...info,
+				enabled: Boolean(loadWord(u32, h + 10)),
+			},
+			setEnabled(enabled) {
+				if (machine.module !== M) return;
+				const live = M.HEAPU32;
+				if (!live || headerPtr + 44 > M.HEAPU8.length) return;
+				storeWord(live, h + 10, enabled ? 1 : 0);
+			},
+			read() {
+				if (machine.module !== M) return { records: [], dropped: 0 };
+				const live = M.HEAPU32;
+				if (!live || headerPtr + 64 > M.HEAPU8.length) return { records: [], dropped: 0 };
+				let head = loadWord(live, h + 7);
+				let tail = loadWord(live, h + 8);
+				let dropped = loadWord(live, h + 9);
+				let available = (head - tail) >>> 0;
+				if (available > capacity) {
+					// Corrupt/rewound producer cursor: never parse garbage; expose the
+					// skipped records as dropped and resynchronise to the newest cap.
+					const extra = available - capacity;
+					dropped = (dropped + extra) >>> 0;
+					tail = (head - capacity) >>> 0;
+					storeWord(live, h + 8, tail);
+					available = capacity;
+				}
+				const records = [];
+				const mask = capacity - 1;
+				for (let i = 0; i < available; i++) {
+					const slot = (tail + i) & mask;
+					const word = (recordsPtr + slot * recordSize) >>> 2;
+					if (word + 16 > live.length) break;
+					const type = loadWord(live, word);
+					const a = loadWord(live, word + 1);
+					const b = loadWord(live, word + 2);
+					const c = loadWord(live, word + 3);
+					const d = loadWord(live, word + 4);
+					const timeLo = loadWord(live, word + 8);
+					const timeHi = loadWord(live, word + 9);
+					records.push({ type, a, b, c, d, timeMs: timeLo + timeHi * 4294967296 });
+				}
+				if (available > 0) storeWord(live, h + 8, (tail + available) >>> 0);
+				return { records, dropped };
+			},
+		};
+		this._nativeDescriptor = descriptor;
+		return descriptor;
+	}
+
+
 
 	// `options` may be a boolean for the legacy `optional` argument.
 	async _fetch(url, path, files, options = {}) {
@@ -183,10 +375,18 @@ export default class QemuMachine {
 		if (!this._pty) this._makePty();
 		if (!bytes.length) return 0;
 		for (const byte of bytes) this._input.push(byte & 0xff);
+		this._ptyInput.count += bytes.length;
+		this._ptyInput.lastAt = Date.now();
 		for (const handler of [...this._readableHandlers]) {
 			try { handler(); } catch (e) { console.error('[qemu-wasm-module] readable handler error', e); }
 		}
 		return bytes.length;
+	}
+
+	// Serial/PTY input is explicitly NOT keyboard evidence. Inspector exposes
+	// only an aggregate counter so it can label and exclude this route.
+	getInspectorPtyInput() {
+		return { count: this._ptyInput.count, lastAt: this._ptyInput.lastAt };
 	}
 
 	// Emscripten's SDL2 port renders into Module.canvas. The C3 host wraps a
@@ -393,6 +593,16 @@ export default class QemuMachine {
 				this._emit('error', { message: String(reason || 'qemu aborted') });
 			},
 			preRun: [(Module) => this._installAssets(Module, files)],
+			// Optional Emscripten/SDL2 key hook provided by the QEMU_WASM_INSPECTOR
+			// build. A stock artifact simply never calls these callbacks; Inspector
+			// detects that from the hook-ready signal/native header flags instead
+			// of assuming coverage.
+			forgenInspectorOnKey: (domEvent, eventType, target) => {
+				this._handleInspectorKey(domEvent, eventType, target);
+			},
+			forgenInspectorHookReady: (registration) => {
+				this._handleInspectorHookReady(registration);
+			},
 		};
 
 		this._emit('emulator-ready');
@@ -483,6 +693,9 @@ export default class QemuMachine {
 		this._input = null;
 		this._readableHandlers = null;
 		this._scancodeShift = false;
+		this._nativeDescriptor = null;
+		this._nativeHookFlag = false;
+		this._emscriptenHookRegistrations = [];
 	}
 
 	// Send text to the guest serial console (COM1). The text is UTF-8 encoded

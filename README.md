@@ -18,19 +18,26 @@ https://forge.launchpage.pl/
 ├── forge.js              ES module -> default export + window.Forge
 ├── forge.global.js       classic script -> window.Forge
 ├── forge.esm.js          compatibility alias of forge.js
+├── devtools.js           static DevTools bootstrap for Forge.diagnostics
 ├── machine/
 │   ├── eos.wasm          EOS Forge core (GPL-3.0)
 │   ├── eos.js, eos.cjs   core glue
 │   ├── qemu.wasm         QEMU engine (GPLv2, separate component)
 │   ├── qemu.js, qemu.worker.js
-│   └── pc-bios/, guest/ and other runtime assets
+│   ├── pc-bios/, guest/  SeaBIOS/VGABIOS and the generated Linux guest
+│   ├── firmware/         U-Boot ROMs and EFI Shell assets
+│   └── inspector-provenance.json   optional native probe build record
 ├── docs/index.html       English documentation
-├── examples/forge/       ES module + classic script SDK demos
+├── examples/forge/       Canvas EFI Shell demo (public SDK)
 └── systems/
     ├── schema.json
     ├── linux.json
     ├── freebsd.json      template
-    └── windows.json      template
+    ├── windows.json      template
+    ├── efi-shell.json    U-Boot + FAT disk; prompt unverified
+    ├── efi-shell-uboot.json  prototype, not staged
+    ├── efi-shell-canvas-vga.json  QFW/VBE canvas demo
+    └── efi-shell-uboot-qfw-probe.json  QFW serial diagnostic
 ```
 
 Quick SDK use (recommended ES module; also sets `window.Forge`):
@@ -55,9 +62,9 @@ Classic script (no `type="module"`):
 </script>
 ```
 
-Working demos: [examples/forge/index.html](examples/forge/index.html) (ES module)
-and [examples/forge/classic.html](examples/forge/classic.html) (classic script).
-Build and serve them with `npm run build:dist && npm run serve:dist`, then open
+Working demo: [examples/forge/index.html](examples/forge/index.html) (ES module;
+canvas framebuffer and EFI Shell).
+Build and serve it with `npm run build:dist && npm run serve:dist`, then open
 `http://127.0.0.1:8080/examples/forge/`. See [examples/forge/README.md](examples/forge/README.md).
 
 See [docs/index.html](docs/index.html), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
@@ -144,15 +151,18 @@ vm.event("serial", e => {
     process.stdout.write(e.msg);
 });
 
-// QEMU WASM is headless (-nographic): guest output arrives as serial events.
+// The dev host API is headless (-nographic): guest output arrives as serial
+// events. The public Forge SDK can also mount an SDL2 <canvas> framebuffer.
 await vm.run();
 ```
 
 ### Vision (not implemented in v0.1)
 
 The diagram below shows a target scenario with a Windows system. **It does not
-describe the current state of the repository** — v0.1 boots only QEMU WASM with
-a generated Linux/BusyBox guest and shows its serial console.
+describe the current state of the repository.** The current build boots QEMU
+WASM with a generated Linux/BusyBox guest or a Das U-Boot EFI Shell; the public
+SDK can mount a real SDL2 canvas, and the QFW serial path has a confirmed
+`Shell>` prompt. Interactive keyboard input on the canvas is not yet verified.
 
 ```mermaid
 
@@ -334,16 +344,21 @@ stateDiagram-v2
   is the default UEFI firmware: `uefi` with `uefi.rom` loads the U-Boot ROM
   through `-bios`. OVMF pflash (`uefi.backend: "ovmf"` or the legacy
   `ovmfCode` + `ovmfVars` pair) remains an alternative compatibility path. The
-  public `forge-system/v1` schema accepts both forms. An interactive EFI Shell
-  prompt and a real command are **not yet confirmed**; see
+  public `forge-system/v1` schema accepts both forms.
+- EFI Shell status: the QFW serial path
+  (`systems/efi-shell-uboot-qfw-probe.json`) has a confirmed `Shell>` prompt and
+  a real `ver` command in the browser. The FAT-disk prompt and keyboard input
+  from a mounted canvas to the guest PS/2 driver are **not yet verified**; see
   [docs/FIRMWARE.md](docs/FIRMWARE.md).
 
 ### Quick start
 
 ```bash
 npm run qemu-assets  # one time: QEMU WASM + guest (requires Docker + network)
+npm run qfw-firmware # build QFW U-Boot ROM + Shell payload for EFI Shell
 npm run build        # C3 → WASM
-npm test             # C3 + host + dist build + SDK tests
+npm test             # C3, host, SDK and Inspector tests (63/63 Node tests reported)
+npm run test:inspector  # build dist/ + Inspector tests only
 npm run build:dist   # static Forge distribution in dist/
 npm run serve:dist   # local dist/ server (COOP/COEP, WASM MIME type)
 npm run debug        # HTTP server with COOP/COEP headers (WSL/Git Bash)
@@ -353,8 +368,10 @@ npm run debug:win    # the same from PowerShell on Windows
 Detailed Windows instructions (WSL + Git Bash):
 [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#how-to-run-on-windows-wsl--git-bash).
 
-The example at `http://127.0.0.1:8080/examples/basic/index.html` boots an x86_64
-guest with the QEMU WASM backend (requires `npm run qemu-assets`).
+The public SDK demo lives at `http://127.0.0.1:8080/examples/forge/` and mounts
+a real canvas. The older development example at
+`http://127.0.0.1:8080/examples/basic/index.html` boots an x86_64 guest with a
+headless serial console (requires `npm run qemu-assets`).
 
 ### Documentation
 
@@ -369,4 +386,6 @@ guest with the QEMU WASM backend (requires `npm run qemu-assets`).
 | [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | v0.1 scope and repository layout. |
 | [docs/ABI.md](docs/ABI.md) | WASM contract, events and configuration schemas. |
 | [docs/LICENSES.md](docs/LICENSES.md) | License summary (canonical notice: `THIRD-PARTY.md`). |
-| [docs/FIRMWARE.md](docs/FIRMWARE.md) | BIOS/UEFI, Das U-Boot, OVMF, FAT disk with EFI Shell, verification status. |
+| [docs/FIRMWARE.md](docs/FIRMWARE.md) | BIOS/UEFI, Das U-Boot, OVMF, FAT and QFW EFI Shell paths, verification status. |
+| [docs/INSPECTOR.md](docs/INSPECTOR.md) | P0 Forge Inspector: `Forge.diagnostics`, keyboard trace, privacy, limits. |
+| [docs/native-probe-abi.md](docs/native-probe-abi.md) | Optional native QEMU probe ABI v1, build and verification. |

@@ -114,6 +114,8 @@ function makeCallbacks(state) {
 						}
 						state.attachListeners(state.emu);
 						await state.emu.init();
+						// init() may fail asynchronously; the emulator remains
+						// observable so Inspector can report EMULATOR_NOT_READY.
 					}
 					finally
 					{
@@ -151,6 +153,7 @@ function makeCallbacks(state) {
 			state.inputQueue.length = 0;
 			if (state.emu) void Promise.resolve(state.emu.destroy());
 			state.emu = null;
+			state.notifyInspectorEmulator?.();
 			return 0;
 		},
 		tick() {

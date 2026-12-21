@@ -236,6 +236,14 @@ export const eos = {
 			handle,
 			started: false,
 			attachListeners: null,
+			// Forge Inspector internal listeners. Never exposed through the
+			// public ForgeVM API; only reachable via Symbol.for bridge below.
+			inspectorEmulatorListeners: new Set(),
+			notifyInspectorEmulator() {
+				for (const callback of [...this.inspectorEmulatorListeners]) {
+					try { callback(this.emu || null); } catch (_) { /* isolated */ }
+				}
+			},
 		};
 
 		// QEMU WASM artifact paths.
@@ -301,6 +309,8 @@ export const eos = {
 				if (listeners.has('serial') || listeners.has('*')) deliver(payload);
 				else remember(payload);
 			});
+			// Let Inspector sessions observe emitter attachment (before init).
+			state.notifyInspectorEmulator();
 		};
 
 		const vm = {
@@ -401,6 +411,7 @@ export const eos = {
 				if (pumpTimer) clearInterval(pumpTimer);
 				mod._eos_machine_destroy(handle);
 				pump();
+				state.inspectorEmulatorListeners.clear();
 				core.free();
 				return vm;
 			},
@@ -432,6 +443,43 @@ export const eos = {
 			},
 		};
 		vm.on = vm.event;
+		// Internal Forge Inspector bridge (non-enumerable symbol). Diagnostics
+		// only reads metadata/counters and subscribes to emulator replacement;
+		// it never drives the virtual machine through this object.
+		try {
+			Object.defineProperty(vm, Symbol.for('forge.inspector.bridge'), {
+				value: Object.freeze({
+					emulator: () => state.emu || null,
+					canvas: () => {
+						try {
+							const fromEmu = state.emu && typeof state.emu._canvasFromScreen === 'function'
+								? state.emu._canvasFromScreen() : null;
+							if (fromEmu) return fromEmu;
+							if (state.screen && typeof state.screen.querySelector === 'function') {
+								return state.screen.querySelector('canvas');
+							}
+							return null;
+						} catch (_) { return null; }
+					},
+					ptyInput: () => {
+						try {
+							const stats = state.emu && typeof state.emu.getInspectorPtyInput === 'function'
+								? state.emu.getInspectorPtyInput() : null;
+							return stats || { count: 0, lastAt: 0 };
+						} catch (_) { return { count: 0, lastAt: 0 }; }
+					},
+					onEmulator(callback) {
+						if (typeof callback !== 'function') return () => {};
+						state.inspectorEmulatorListeners.add(callback);
+						try { callback(state.emu || null); } catch (_) { /* isolated */ }
+						return () => state.inspectorEmulatorListeners.delete(callback);
+					},
+				}),
+				enumerable: false,
+				configurable: false,
+				writable: false,
+			});
+		} catch (_) { /* symbols unavailable: Inspector reports unsupported */ }
 		vm.fs = Object.freeze({
 			async read(file) {
 				if (!state.emu) throw new Error('eos.fs.read: emulator is not running');

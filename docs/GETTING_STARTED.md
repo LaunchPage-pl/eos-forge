@@ -3,12 +3,14 @@
 ## Quick path
 
 ```bash
-npm run qemu-assets  # one time: QEMU WASM + guest (Docker + network)
-npm run build        # C3 → build/eos-forge.wasm + build/eos-forge.cjs
-npm test             # ABI tests + SDK tests and full static build
-npm run build:dist   # publishable dist/ directory (Forge SDK + /machine/ + /systems/)
-npm run serve:dist   # local dist/ server with COOP/COEP headers and WASM MIME type
-npm run debug        # build + HTTP server for the example (COOP/COEP)
+npm run qemu-assets     # one time: QEMU WASM + guest (Docker + network)
+npm run qfw-firmware    # EFI Shell: U-Boot QFW ROM + Shell payload
+npm run build           # C3 → build/eos-forge.wasm + build/eos-forge.cjs
+npm test                # host, SDK and Inspector tests (63/63 Node tests reported)
+npm run test:inspector  # build dist/ + Inspector tests only
+npm run build:dist      # publishable dist/ directory (SDK + /machine/ + /systems/)
+npm run serve:dist      # local dist/ server with COOP/COEP + WASM MIME type
+npm run debug           # build + HTTP server for the example (COOP/COEP)
 ```
 
 `npm run fixture` builds the legacy `tests/fixtures/boot.flp` used by
@@ -63,14 +65,15 @@ run on Windows.
    $env:PORT="8081"; npm run debug:win
    ```
 
-   You can also run `python scripts/serve.py --port 8080 --bind 127.0.0.1`
+   You can also run `python3 scripts/serve.py --port 8080 --bind 127.0.0.1`
    manually. We use our own server because QEMU WASM requires the
    `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers
    (SharedArrayBuffer). A plain `python -m http.server` does not send them and
    results in a black screen.
 
 6. **Open in a browser**:
-   - `http://localhost:8080/examples/basic/index.html`
+   - Public SDK canvas demo: `http://localhost:8080/examples/forge/`
+   - Headless development example: `http://localhost:8080/examples/basic/index.html`
 
 Notes:
 - After changes in JS/C3, do a hard refresh (`Ctrl+F5`) so the browser does not
@@ -83,12 +86,13 @@ flowchart LR
     BUILD["npm run build"] --> FIXTURE["npm run fixture"]
     FIXTURE --> TEST["npm test"]
     TEST --> DEBUG["npm run debug"]
-    DEBUG --> URL["127.0.0.1:8080/examples/basic/index.html"]
+    DEBUG --> URL["127.0.0.1:8080/examples/forge/ (SDK demo)"]
+    DEBUG --> BASIC["127.0.0.1:8080/examples/basic/index.html (headless)"]
 
     classDef cmd fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
     classDef out fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     class BUILD,FIXTURE,TEST,DEBUG cmd
-    class URL out
+    class URL,BASIC out
 ```
 
 ## Minimal code
@@ -141,9 +145,11 @@ Ready-made configuration:
 - `examples/basic/config.json` — the basic QEMU WASM example.
 
 For EFI Shell, use the U-Boot UEFI path described in [FIRMWARE.md](FIRMWARE.md):
-`firmware: "uefi"` with `uefi.rom` and a FAT disk in `media`. OVMF pflash is an
-alternative compatibility path. An interactive EFI Shell prompt and a real
-command are **not yet confirmed**.
+`firmware: "uefi"` with `uefi.rom`. Das U-Boot is the default UEFI backend; OVMF
+pflash (`uefi.backend: "ovmf"`) is an alternative compatibility path. The QFW
+serial path (`systems/efi-shell-uboot-qfw-probe.json`) has a confirmed `Shell>`
+prompt and a real `ver` command in the browser. The FAT-disk prompt and keyboard
+input from a mounted canvas to the guest PS/2 driver are **not yet verified**.
 
 ### Reading files from JS (runtime only, not the guest filesystem)
 
@@ -182,6 +188,21 @@ That is proof that the guest really booted. (Integration tests still check the
 `EOS FORGE BOOT OK` message from `tests/fixtures/boot.asm` through `serial`
 events.)
 
+## Inspector (P0)
+
+`Forge.diagnostics` is an additive, read-only diagnostics layer for keyboard
+path investigation; it does not change the guest or the `Forge.create()` flow.
+Use `npm run test:inspector` to build `dist/` and run the Inspector tests, or
+`npm test` for the full host/SDK/Inspector suite (63/63 Node tests reported).
+The static `devtools.js` bootstrap can be pasted into a running page's DevTools
+console without loading extra WASM.
+
+**Status:** the Node tests pass, but the full keyboard end-to-end chain
+(`DOM → Emscripten → QEMU input → PS/2 → IRQ`, finding `KEY_PATH_OBSERVED`) is
+**not yet verified**. The stock QEMU WASM build has no native probe, so the
+keyboard module reports `unsupported` and cannot emit `pass`/`fail`. See
+[INSPECTOR.md](INSPECTOR.md) and [native-probe-abi.md](native-probe-abi.md).
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -203,6 +224,8 @@ events.)
 - [ARCHITECTURE.md](ARCHITECTURE.md) — layer, sequence and state diagrams.
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) — what is implemented and where.
 - [ABI.md](ABI.md) — WASM contract and configuration schemas.
+- [INSPECTOR.md](INSPECTOR.md) — `Forge.diagnostics`, keyboard probe, privacy, limits (P0).
+- [native-probe-abi.md](native-probe-abi.md) — optional native probe build and provenance.
 - [index.html](index.html) — public SDK documentation (`Forge.create`, events, systems).
 - [DEPLOYMENT.md](DEPLOYMENT.md) — building and hosting `dist/`.
 - [LICENSES.md](LICENSES.md) — license summary; canonical notice: [THIRD-PARTY.md](../THIRD-PARTY.md).

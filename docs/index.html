@@ -34,13 +34,13 @@
 <header>
 	<h1>Forge</h1>
 	<p class="tagline">Launch machine on your page for free.</p>
-	<p class="meta">Static SDK: <code>https://forge.launchpage.pl/forge.js</code> · Version 1.0 · English documentation</p>
+	<p class="meta">Static SDK: <code>https://forge.launchpage.pl/forge.js</code> · v1 API · English documentation</p>
 </header>
 <nav aria-label="Sections">
 	<a href="#what">1. What Forge is</a><a href="#how">2. How it works</a><a href="#install">3. Install SDK</a>
 	<a href="#create">4. Create a VM</a><a href="#lifecycle">5. Lifecycle</a><a href="#events">6. Events</a>
 	<a href="#display">7. Display</a><a href="#filesystem">8. Filesystem</a><a href="#custom">9. Custom systems</a>
-	<a href="#browser">10. Browser support</a><a href="#licensing">11. Licensing</a><a href="#hosting">Hosting</a>
+	<a href="#browser">10. Browser support</a><a href="#diagnostics">11. Diagnostics (P0)</a><a href="#licensing">12. Licensing</a><a href="#hosting">Hosting</a>
 </nav>
 <main>
 <section id="what">
@@ -77,7 +77,7 @@
 &lt;/script&gt;</code></pre>
 	<div class="note warn"><strong>Which file?</strong> A single JavaScript file cannot be both a classic <code>&lt;script&gt;</code> (which rejects <code>export</code> syntax) and a native ES module with a default export. <code>/forge.js</code> is the canonical ES module and also sets <code>window.Forge</code>. Use <code>/forge.global.js</code> only for classic scripts. Both are generated from the same source; <code>/forge.esm.js</code> is a compatibility alias of <code>/forge.js</code>.</div>
 	<p>No npm install is required. Runtime assets are always loaded from the SDK origin's <code>/machine/</code> directory; a system JSON file cannot change their URLs or inject JavaScript.</p>
-	<p>Working demos are published at <code>/examples/forge/</code>: <code>index.html</code> uses the ES module entry point and <code>classic.html</code> uses the classic-script entry point. Both call <code>Forge.create()</code>, mount a real canvas framebuffer and show the lifecycle controls.</p>
+	<p>Working demo is published at <code>/examples/forge/</code>: <code>index.html</code> uses the ES module entry point, calls <code>Forge.create()</code>, mounts a real canvas framebuffer and shows the lifecycle controls.</p>
 </section>
 
 <section id="create">
@@ -86,7 +86,7 @@
   system: "https://forge.launchpage.pl/systems/linux.json"
 });</code></pre>
 	<p><code>system</code> may be an absolute HTTP(S) URL or a path relative to the SDK origin (for example <code>"/systems/linux.json"</code>). The file must pass the shared <code>forge-system/v1</code> schema. Download failures, invalid JSON and schema errors reject with <code>ForgeConfigError</code> or <code>ForgeResourceError</code>.</p>
-	<p>Available published systems: <code>/systems/linux.json</code> (reference guest generated from this repository), <code>/systems/freebsd.json</code> and <code>/systems/windows.json</code> (clearly marked, unbootable templates — Forge does not distribute FreeBSD or Windows media).</p>
+	<p>Available published systems: <code>/systems/linux.json</code> (reference guest generated from this repository), <code>/systems/freebsd.json</code> and <code>/systems/windows.json</code> (unbootable templates - Forge does not distribute FreeBSD or Windows media), <code>/systems/efi-shell.json</code> (U-Boot plus FAT disk; prompt unverified), <code>/systems/efi-shell-canvas-vga.json</code> (QFW/VBE canvas demo), <code>/systems/efi-shell-uboot-qfw-probe.json</code> (QFW serial diagnostic with a confirmed <code>Shell&gt;</code> prompt) and <code>/systems/efi-shell-uboot.json</code> (prototype, not staged).</p>
 </section>
 
 <section id="lifecycle">
@@ -192,15 +192,26 @@ Cross-Origin-Embedder-Policy: require-corp</code></pre>
 	<p>Firefox and Safari are not verified in v1; pthread/WebAssembly support and cross-origin isolation requirements differ between them. Test on your target browsers before shipping.</p>
 	<ul>
 		<li>x86_64 guests only; canvas framebuffer with SDL2 keyboard/mouse, or a text-only serial console. No networking or 9p guest filesystem bridge.</li>
-		<li>Das U-Boot ROM can be selected as UEFI-capable firmware with <code>uefi.backend: "u-boot"</code>; OVMF pflash remains an alternative backend. U-Boot boots and emits serial output, but the EFI Shell prompt is not yet verified in qemu-wasm because block-device reads are limited.</li>
+		<li>Das U-Boot ROM can be selected as UEFI-capable firmware with <code>uefi.backend: "u-boot"</code>; OVMF pflash remains an alternative backend. The QFW serial path boots the real EFI Shell and shows a <code>Shell&gt;</code> prompt with a working <code>ver</code> command. The FAT-disk path and keyboard input from a mounted canvas to the guest PS/2 driver are not yet verified.</li>
 		<li>No networking, audio, VirtIO GPU, save/restore or generic guest filesystem access.</li>
 		<li>Maximum 8 machines per core instance; events are bounded (128 queued messages).</li>
 		<li>Cross-origin SDK use requires CORS and <code>Cross-Origin-Resource-Policy: cross-origin</code> on static assets (provided in <code>_headers</code> / <code>.htaccess</code>).</li>
 	</ul>
 </section>
 
+<section id="diagnostics">
+	<h2>11. Diagnostics (P0)</h2>
+	<p><code>Forge.diagnostics</code> is an <em>additive, read-only</em> diagnostics layer. It does not change <code>Forge.create()</code>, system JSON or guest behaviour, and it performs no network or storage writes. All state lives in the browser session; <code>export()</code> returns an explicit, redacted JSON copy.</p>
+	<pre><code>const session = await Forge.diagnostics.attach(vm, { modules: ['keyboard'] });
+session.onEvent((batch) =&gt; console.log(batch.events));
+const report = session.export();</code></pre>
+	<p><code>listVMs()</code> lists live VMs, <code>sessions()</code> lists attached sessions, <code>listModules()</code> lists registered modules, and <code>registerModule()</code> adds a versioned module. Sessions can <code>poll()</code>, <code>findings()</code>, <code>snapshot()</code>, <code>invoke()</code> a module action and <code>detach()</code>. <code>/devtools.js</code> is a static DevTools bootstrap that only wraps the already loaded <code>window.Forge.diagnostics</code>; it loads no WASM and opens no sockets.</p>
+	<p>The built-in <code>keyboard</code> module traces a key from DOM keydown through Emscripten/SDL2 to QEMU SDL input and the i8042 PS/2 path. Evidence is tagged <code>observed</code>, <code>correlated</code> or <code>inferred</code>; a real <code>pass</code> (<code>KEY_PATH_OBSERVED</code>) requires a complete trusted chain on a <em>probe-enabled</em> QEMU WASM build. Text is redacted by default.</p>
+	<div class="note warn"><strong>Status:</strong> the Node test suite passes (63/63 reported), but the full keyboard end-to-end chain (<code>DOM → Emscripten → QEMU input → PS/2 → IRQ</code> with <code>KEY_PATH_OBSERVED</code>) is <strong>not yet verified</strong>. On the stock QEMU WASM build the keyboard module reports <code>unsupported</code> (<code>QEMU_PROBE_UNAVAILABLE</code>) and cannot emit <code>pass</code>/<code>fail</code>. See <a href="INSPECTOR.md">INSPECTOR.md</a> and <a href="native-probe-abi.md">native-probe-abi.md</a> in this directory.</div>
+</section>
+
 <section id="licensing">
-	<h2>11. Licensing and third-party components</h2>
+	<h2>12. Licensing and third-party components</h2>
 	<p>EOS Forge and the Forge SDK are distributed under <strong>GNU GPL-3.0</strong> (see <code>/LICENSE.txt</code> in the static distribution or the root <code>LICENSE</code> in the source repository). QEMU WebAssembly is a separate component and retains its <strong>upstream GPLv2</strong> license (plus per-file exceptions); it is not relicensed under GPLv3. GPLv2-only and GPLv3 are not license-compatible for a combined derivative work — Forge keeps QEMU as an independently distributed component and documents the conflict in <code>/THIRD-PARTY.md</code>.</p>
 	<p>Emscripten-generated glue is covered by the Emscripten MIT license; SeaBIOS and other firmware retain their upstream licenses. Guest operating systems and installation media are not distributed by Forge. Distributions of QEMU binaries must include the corresponding source and build instructions from <code>ktock/qemu-wasm</code> and upstream QEMU, as described in <code>/THIRD-PARTY.md</code>.</p>
 </section>
@@ -212,16 +223,19 @@ Cross-Origin-Embedder-Policy: require-corp</code></pre>
 ├── forge.js          (ES module + window.Forge)
 ├── forge.global.js   (classic script)
 ├── forge.esm.js      (alias)
+├── devtools.js       (static DevTools bootstrap)
 ├── machine/
 │   ├── eos.wasm        (EOS Forge core)
 │   ├── qemu.wasm       (QEMU, GPLv2, separate component)
 │   ├── qemu.js / qemu.worker.js
 │   ├── eos.js / eos.cjs / eos-host.js / qemu-*.js
 │   ├── pc-bios/
+│   ├── firmware/       (U-Boot ROMs and EFI Shell assets)
+│   ├── inspector-provenance.json  (optional native probe record)
 │   └── guest/
 ├── docs/index.html
-├── examples/forge/   (ES module + classic script demos)
-└── systems/{linux,freebsd,windows,schema}.json</code></pre>
+├── examples/forge/   (canvas EFI Shell demo)
+└── systems/{linux,freebsd,windows,schema,efi-shell*}.json</code></pre>
 </section>
 </main>
 <footer>Forge — Launch machine on your page for free. · <a href="https://forge.launchpage.pl/">forge.launchpage.pl</a></footer>

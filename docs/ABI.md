@@ -15,6 +15,10 @@ There are **two distinct config schemas**:
   is [`systems/schema.json`](../systems/schema.json), and it is documented in
   the [public SDK docs](index.html#custom).
 
+The P0 `Forge.diagnostics` layer is additive: it observes the keyboard path from
+JS/native probes and does not add or change any WASM export in this ABI. See
+[INSPECTOR.md](INSPECTOR.md) and [native-probe-abi.md](native-probe-abi.md).
+
 ## Exported functions
 
 | Function | Description |
@@ -120,8 +124,10 @@ and is the only place that knows the layout.
 }
 ```
 
-The upstream QEMU WASM build is headless: it boots with `-nographic`, so guest
-output arrives through `serial` events rather than a framebuffer/canvas.
+The development host API boots headless with `-nographic`, so guest output
+arrives through `serial` events. The published SDK artifact is built with
+`QEMU_WASM_SDL=1` and can render a real framebuffer into a `<canvas>` via
+`vm.display.mount(canvas)`; that path does not change this ABI.
 
 Required: `version` (must be `1`), `name` (1..63 characters), `memory`
 (power of two, 16 MiB..1 GiB). `qemu_wasm` and `qemu_js` are **optional**: when
@@ -135,7 +141,7 @@ not fail validation. The optional `comment` string is explicitly accepted for
 human notes in example configs and produces no warning.
 
 The public `forge-system/v1` schema is stricter: unknown keys are rejected,
-URLs must be HTTPS (loopback HTTP allowed), `firmware` accepts `bios` or
+URLs must be HTTPS (loopback HTTP allowed), `firmware` accepts `auto`, `bios` or
 `uefi`, and resource downloads are size-bounded.
 
 ### Firmware selection
@@ -145,8 +151,9 @@ SeaBIOS-compatible path. The value `uefi` accepts either a `uefi_rom` path
 (Das U-Boot ROM, the default firmware for EFI Shell, passed to QEMU with
 `-bios`) or the `ovmf_code` + `ovmf_vars` pair pointing to QEMU pc-bios images
 (loaded as pflash). Without one of these forms validation fails with an
-explicit error. OVMF remains an alternative compatibility path. An interactive
-EFI Shell prompt and a real command are not yet confirmed; see
+explicit error. OVMF remains an alternative compatibility path. The QFW serial
+path has a confirmed `Shell>` prompt and a working `ver` command; the FAT-disk
+path and canvas keyboard input are not yet verified; see
 [FIRMWARE.md](FIRMWARE.md).
 
 ### Filesystem bridge (9p) — validator only

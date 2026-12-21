@@ -17,6 +17,7 @@
     "test": "bash scripts/test.sh",
     "test:core": "c3c test eos-forge-native",
     "test:host": "bash scripts/build.sh && node --test tests/host.test.mjs",
-    "test:forge": "bash scripts/build-dist.sh && node --test tests/forge.test.mjs"
+    "test:forge": "bash scripts/build-dist.sh && node --test tests/forge.test.mjs",
+    "test:inspector": "bash scripts/build-dist.sh && node --test tests/inspector.test.mjs"
   }
 }

@@ -34,6 +34,9 @@ echo "== generate public SDK entry points =="
 # Use a relative path: Windows Node resolves /mnt/c/... to C:\mnt\c\...
 "$NODE_BIN" scripts/build-sdk.mjs dist
 
+# DevTools bootstrap. It is a plain static file: no build step, no WASM.
+cp devtools.js "$DIST/devtools.js"
+
 echo "== assemble machine runtime =="
 cp js/eos.js "$MACHINE/eos-host.js"
 cp js/qemu-backend.js "$MACHINE/qemu-backend.js"
@@ -105,10 +108,15 @@ cp docs/index.html "$DIST/docs/index.html"
 cp docs/DEPLOYMENT.md "$DIST/docs/DEPLOYMENT.md"
 cp docs/FIRMWARE.md "$DIST/docs/FIRMWARE.md"
 cp docs/LICENSES.md "$DIST/docs/LICENSES.md"
+if [[ -f docs/INSPECTOR.md ]]; then cp docs/INSPECTOR.md "$DIST/docs/INSPECTOR.md"; fi
+if [[ -f docs/native-probe-abi.md ]]; then cp docs/native-probe-abi.md "$DIST/docs/native-probe-abi.md"; fi
+if [[ -f "$QEMU_VENDOR/inspector-provenance.json" ]]; then
+	cp "$QEMU_VENDOR/inspector-provenance.json" "$MACHINE/inspector-provenance.json"
+fi
 
 echo "== example pages =="
 mkdir -p "$DIST/examples/forge"
-cp examples/forge/index.html examples/forge/classic.html examples/forge/uboot-qfw-probe.html examples/forge/efi-shell-canvas-vga.html examples/forge/README.md "$DIST/examples/forge/"
+cp examples/forge/index.html examples/forge/README.md "$DIST/examples/forge/"
 
 cp LICENSE "$DIST/LICENSE.txt"
 cp THIRD-PARTY.md "$DIST/THIRD-PARTY.md"

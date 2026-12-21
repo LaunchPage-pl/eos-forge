@@ -201,7 +201,7 @@ test('static distribution has required public URLs', async () => {
 		'machine/qemu.wasm', 'machine/qemu.js', 'machine/qemu.worker.js',
 		'systems/linux.json', 'systems/freebsd.json', 'systems/windows.json', 'systems/efi-shell.json',
 		'systems/efi-shell-uboot-qfw-probe.json', 'systems/schema.json', 'docs/index.html', 'LICENSE.txt', 'THIRD-PARTY.md',
-		'examples/forge/index.html', 'examples/forge/classic.html', 'examples/forge/uboot-qfw-probe.html',
+		'examples/forge/index.html', 'examples/forge/README.md',
 		'machine/firmware/u-boot-x86_64-qfwprobe.rom', 'machine/firmware/shellx64-bzimage.bin',
 	]) {
 		const stat = await fs.stat(path.join(DIST, file));
@@ -211,21 +211,14 @@ test('static distribution has required public URLs', async () => {
 
 test('example pages use the public SDK, not the internal host API', async () => {
 	const esmExample = await fs.readFile(path.join(DIST, 'examples/forge/index.html'), 'utf8');
-	assert.match(esmExample, /import Forge from '\/forge\.js'/);
-	assert.match(esmExample, /Forge\.create\(\{ system: '\/systems\/efi-shell\.json' \}\)/);
-	assert.match(esmExample, /<canvas id="screen" width="1024" height="768"><\/canvas>/);
-	assert.match(esmExample, /vm\.display\.mount\(byId\('screen'\)\)/);
-	assert.match(esmExample, /vm\.on\('/);
-	assert.match(esmExample, /vm\.fs\.getFile\(/);
-	assert.doesNotMatch(esmExample, /eos\.js|build\/eos-forge/);
-
-	const classicExample = await fs.readFile(path.join(DIST, 'examples/forge/classic.html'), 'utf8');
-	assert.match(classicExample, /<script src="\/forge\.global\.js"><\/script>/);
-	assert.match(classicExample, /Forge\.create\(\{ system: '\/systems\/efi-shell\.json' \}\)/);
-	assert.match(classicExample, /await vm\.start\(/);
-	assert.match(classicExample, /<canvas id="screen" width="1024" height="768"><\/canvas>/);
-	assert.match(classicExample, /vm\.display\.mount\(document\.getElementById\('screen'\)\)/);
-	assert.doesNotMatch(classicExample, /eos\.js|build\/eos-forge/);
+	assert.match(esmExample, /import Forge from '\/forge\.js(\?v=\d+)?'/);
+	assert.match(esmExample, /Forge\.create/);
+	assert.match(esmExample, /qemuModule: '\/machine\/qemu-wasm-module\.js(\?v=\d+)?'/);
+	assert.match(esmExample, /system: '\/systems\/efi-shell-canvas-vga\.json(\?v=\d+)?'/);
+	assert.match(esmExample, /vm\.display\.mount\(/);
+	assert.doesNotMatch(esmExample, /\/src\//);
+	assert.doesNotMatch(esmExample, /\/lib\/host/);
+	assert.doesNotMatch(esmExample, /uboot-qfw-probe/);
 });
 
 test('QEMU module config gives pthread workers an absolute main module URL', async () => {
@@ -618,17 +611,11 @@ test('QFW probe system boots EFI Shell from the fw_cfg kernel without block medi
 	assert.equal(result.valid, true, result.errors.join('; '));
 });
 
-test('QFW probe page uses the public SDK and sets no duplicate print counter', async () => {
-	const probe = await fs.readFile(path.join(DIST, 'examples/forge/uboot-qfw-probe.html'), 'utf8');
-	assert.match(probe, /import Forge from '\/forge\.js\?v=12'/);
-	assert.match(probe, /efi-shell-uboot-qfw-probe\.json/);
-	assert.match(probe, /qemu-wasm-module\.js\?v=\$\{version\}/);
-	assert.match(probe, /window\.__diag = \(\) =>/);
-	assert.match(probe, /sendTextHasInputQueue/);
-	assert.match(probe, /window\.__sendLine = /);
-	assert.match(probe, /vm\.on\('serial'/);
-	assert.match(probe, /vm\._raw\.sendText\(Uint8Array\.from/);
-	assert.doesNotMatch(probe, /eos\.js|build\/eos-forge/);
+test('examples/forge ships only the canvas demo', async () => {
+	for (const dir of [path.join(ROOT, 'examples/forge'), path.join(DIST, 'examples/forge')]) {
+		const files = (await fs.readdir(dir)).sort();
+		assert.deepEqual(files, ['README.md', 'index.html'], `${dir} must contain only the canvas demo and its README`);
+	}
 });
 
 test('SDK propagates the qemuModule version query to host and engine assets', async () => {
@@ -652,7 +639,9 @@ test('QFW generator pins inputs, patches the boot command and records provenance
 
 	const distScript = await fs.readFile(path.join(ROOT, 'scripts', 'build-dist.sh'), 'utf8');
 	assert.match(distScript, /build-uboot-qfw-firmware\.sh/);
-	assert.match(distScript, /uboot-qfw-probe\.html/);
+	assert.match(distScript, /examples\/forge\/index\.html/);
+	assert.match(distScript, /examples\/forge\/README\.md/);
+	assert.doesNotMatch(distScript, /classic\.html|uboot-qfw-probe\.html|efi-shell-canvas-vga\.html/);
 
 	const firmwareDir = path.join(ROOT, 'vendor', 'qemu_wasm', 'firmware');
 	const crypto = await import('node:crypto');

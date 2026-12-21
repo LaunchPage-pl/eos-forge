@@ -23,11 +23,17 @@ The older root `THIRD_PARTY_LICENSES.md` is now only a compatibility pointer.
   `qemu.js`, `qemu.worker.js`).
 - **Firmware (`pc-bios/`):** SeaBIOS/VGABIOS and ROMs keep their own upstream
   licenses; they are not GPLv3 relicensed.
-- **U-Boot firmware:** `vendor/qemu_wasm/firmware/u-boot-x86_64.rom` is
-  Das U-Boot `v2024.10` under **GPL-2.0+**, built by
-  `scripts/build-u-boot-firmware.sh`. Source/commit/hash are recorded in the
-  adjacent `u-boot-x86_64.meta.json`. It is a separate firmware component,
+- **U-Boot firmware:** `vendor/qemu_wasm/firmware/u-boot-x86_64.rom` and the QFW
+  / QFW-VBE variants (`u-boot-x86_64-qfwprobe.rom`,
+  `u-boot-x86_64-qfwvga.rom`) are Das U-Boot `v2024.10` under **GPL-2.0+**, built
+  by the `scripts/build-u-boot-*.sh` scripts. Source/commit/hash are recorded in
+  the adjacent `*.meta.json` files. These are separate firmware components,
   not relicensed under GPLv3; see [`FIRMWARE.md`](FIRMWARE.md).
+- **Forge Inspector native probe** (`scripts/qemu-inspector/*`) is part of the
+  Forge SDK sources (GPL-3.0), compiled into QEMU only for a probe-enabled
+  build. `vendor/qemu_wasm/inspector-provenance.json` records the QEMU commit,
+  defines, byte sizes and hashes; see
+  [`native-probe-abi.md`](native-probe-abi.md).
 - **UEFI Shell asset:** `shellx64.efi` (default) or `shellia32.efi`
   (`EFI_SHELL_ARCH=ia32`), both from pbatard/UEFI-Shell `26H2` with pinned
   SHA256 values, are embedded in the test FAT images by

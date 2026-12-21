@@ -8,6 +8,7 @@ virtualization is required.
 
 ```bash
 npm run qemu-assets   # one time: builds QEMU WASM + generated Linux guest (Docker + network)
+npm run qfw-firmware  # optional: U-Boot QFW/VBE ROMs + EFI Shell payload
 npm run build:dist    # reproducible core + SDK build into dist/
 ```
 
@@ -18,6 +19,7 @@ dist/
 ├── forge.js              canonical ES module -> default export + window.Forge
 ├── forge.global.js        classic script -> window.Forge
 ├── forge.esm.js           compatibility alias of forge.js
+├── devtools.js            static DevTools bootstrap (no build step)
 ├── machine/
 │   ├── eos.wasm           EOS Forge core (GPL-3.0)
 │   ├── eos.js / eos.cjs   Emscripten glue for the core
@@ -27,9 +29,12 @@ dist/
 │   ├── qemu.worker.js     Emscripten pthread worker
 │   ├── qemu-backend.js / qemu-wasm-module.js
 │   ├── pc-bios/           SeaBIOS / VGABIOS ROMs
+│   ├── firmware/          U-Boot ROMs and EFI Shell assets (when built)
+│   ├── inspector-provenance.json  optional native probe build record
 │   └── guest/             generated bzImage + rootfs.bin
-├── systems/               schema.json + linux/freebsd/windows JSON
+├── systems/               schema.json + linux/freebsd/windows/efi-shell JSON
 ├── docs/index.html        English documentation
+├── examples/forge/        canvas EFI Shell demo
 ├── LICENSE.txt            GPL-3.0
 ├── THIRD-PARTY.md         QEMU licensing and source availability
 ├── _headers               Netlify / Cloudflare Pages
@@ -67,14 +72,16 @@ deployment cannot boot a guest; run `npm run qemu-assets` and rebuild.
    the real VGA framebuffer into that canvas and receives keyboard/mouse focus
    from it. Passing a non-canvas element keeps the text-only serial console.
    The published `machine/qemu.wasm` is built with `QEMU_WASM_SDL=1`; a local
-   `QEMU_WASM_SDL=0` build is headless and cannot render a canvas.
+   `QEMU_WASM_SDL=0` build is headless and cannot render a canvas. Delivery of a
+   keystroke all the way into the guest PS/2 driver is **not yet verified**
+   end-to-end; see [INSPECTOR.md](INSPECTOR.md).
 6. **No rewrite rules.** Keep `/forge.js`, `/machine/`, `/systems/` and
    `/docs/` at the root. Do not add authentication to static assets.
 
 Local preview with the correct headers:
 
 ```bash
-python3 scripts/serve.py --directory dist --port 8080 --bind 127.0.0.1
+npm run serve:dist   # python3 scripts/serve.py --directory dist --port 8080 --bind 127.0.0.1
 # open http://127.0.0.1:8080/docs/index.html
 ```
 

@@ -39,4 +39,7 @@ NODE_BIN="$NODE_BIN" SKIP_BUILD=1 bash scripts/build-dist.sh
 echo "== Forge SDK and distribution tests =="
 "$NODE_BIN" --test tests/forge.test.mjs
 
+echo "== Forge Inspector tests =="
+"$NODE_BIN" --test tests/inspector.test.mjs
+
 echo "all tests passed"
