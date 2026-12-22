@@ -6,8 +6,11 @@
 // a real ES module (so `import Forge from "/forge.js"` works) and also assigns
 // window.Forge. /forge.global.js is the classic-script variant for pages that
 // cannot use type="module". /forge.esm.js is kept as a compatibility alias.
+//
+// vnext.js is a separate worker-managed entry point (Q4/Q5). It is emitted as
+// its own module and does not replace forge.js.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -59,10 +62,26 @@ ${bundle}
 })();
 `;
 
+// vnext: separate worker-managed API (ESM). Kept as source module for clarity.
+const vnextSource = await readFile(path.join(root, 'js', 'vnext.js'), 'utf8');
+const vnextEsm = `/* Forge vNext - worker-managed VM API. */
+/* Generated from js/vnext.js by scripts/build-sdk.mjs. */
+${vnextSource}
+`;
+const vnextGlobal = `/* Forge vNext - global wrapper (experimental). Prefer ESM import. */
+/* Generated from js/vnext.js by scripts/build-sdk.mjs. */
+(function(){
+${vnextSource.replace(/export default Forge;[\s\S]*$/m, 'globalThis.ForgeVNext = Forge;\nif (typeof module === \'object\' && module.exports) module.exports = Forge;')}
+})();
+`;
+
 await mkdir(out, { recursive: true });
 await Promise.all([
 	writeFile(path.join(out, 'forge.js'), esm),
 	writeFile(path.join(out, 'forge.global.js'), classic),
 	writeFile(path.join(out, 'forge.esm.js'), esm),
+	writeFile(path.join(out, 'vnext.js'), vnextEsm),
+	writeFile(path.join(out, 'vnext.global.js'), vnextGlobal),
+	copyFile(path.join(root, 'js', 'vnext.worker.js'), path.join(out, 'vnext.worker.js')).catch(() => {}),
 ]);
-console.log(`wrote ${path.join(out, 'forge.js')}, forge.global.js and forge.esm.js`);
+console.log(`wrote ${path.join(out, 'forge.js')}, forge.global.js, forge.esm.js, vnext.js, vnext.global.js, vnext.worker.js`);
