@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge.launchpage.pl/systems/manifest.schema.json",
+  "title": "EOS Forge vNext manifest (forge-manifest/v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name"],
+  "properties": {
+    "schema": { "const": "forge-manifest/v1" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 63 },
+    "description": { "type": "string", "maxLength": 2048 },
+    "notes": { "type": "string", "maxLength": 4096 },
+    "memory": { "type": "integer", "minimum": 16777216, "maximum": 1073741824 },
+    "template": { "const": false },
+    "bootOrder": { "enum": ["auto", "floppy", "cdrom", "hdd"] },
+    "firmware": { "enum": ["bios", "uefi"] },
+    "uefi": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": { "enum": ["u-boot", "ovmf"] },
+        "rom": { "type": "string", "maxLength": 2048 },
+        "code": { "type": "string", "maxLength": 2048 },
+        "vars": { "type": "string", "maxLength": 2048 }
+      }
+    },
+    "kernel": { "type": "string", "maxLength": 2048 },
+    "initrd": { "type": "string", "maxLength": 2048 },
+    "cmdline": { "type": "string", "maxLength": 4096 },
+    "ovmfCode": { "type": "string", "maxLength": 2048 },
+    "ovmfVars": { "type": "string", "maxLength": 2048 },
+    "media": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "url"],
+        "properties": {
+          "type": { "enum": ["fda", "fdb", "cdrom", "hda", "hdb", "multiboot"] },
+          "url": { "type": "string", "maxLength": 2048 },
+          "async": { "type": "boolean" },
+          "interface": { "enum": ["virtio", "ide"] },
+          "transport": { "enum": ["transitional", "modern"] }
+        }
+      }
+    },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "minimum": 1, "maximum": 8192 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 8192 },
+        "depth": { "enum": [8, 16, 24, 32] },
+        "backend": { "enum": ["sdl", "none"], "default": "sdl" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": { "enum": ["sdl", "none"] },
+        "keyboard": { "enum": ["sdl", "none"] },
+        "mouse": { "enum": ["sdl", "none"] }
+      }
+    }
+  }
+}

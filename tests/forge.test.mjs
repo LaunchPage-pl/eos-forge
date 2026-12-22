@@ -232,6 +232,8 @@ test('Forge.create rejects oversized remote config', async () => {
 test('static distribution has required public URLs', async () => {
 	for (const file of [
 		'forge.js', 'forge.global.js', 'forge.esm.js',
+		'vnext.js', 'vnext.global.js', 'vnext.worker.js',
+		'systems/manifest.schema.json', 'systems/efi-shell-canvas-vga.vnext.json',
 		'machine/eos.wasm', 'machine/eos.js', 'machine/eos-host.js',
 		'machine/qemu.wasm', 'machine/qemu.js', 'machine/qemu.worker.js',
 		'systems/linux.json', 'systems/freebsd.json', 'systems/windows.json', 'systems/efi-shell.json',
@@ -244,13 +246,19 @@ test('static distribution has required public URLs', async () => {
 	}
 });
 
-test('example pages use the public SDK, not the internal host API', async () => {
+test('example pages use the vnext public SDK, not the internal host API', async () => {
+	const source = await fs.readFile(path.join(ROOT, 'examples/forge/index.html'), 'utf8');
 	const esmExample = await fs.readFile(path.join(DIST, 'examples/forge/index.html'), 'utf8');
-	assert.match(esmExample, /import Forge from '\/forge\.js(\?v=\d+)?'/);
+	assert.equal(esmExample, source, 'dist example must match the source example');
+	assert.match(esmExample, /import Forge from '\/vnext\.js'/);
 	assert.match(esmExample, /Forge\.create/);
-	assert.match(esmExample, /qemuModule: '\/machine\/qemu-wasm-module\.js(\?v=\d+)?'/);
-	assert.match(esmExample, /system: '\/systems\/efi-shell-canvas-vga\.json(\?v=\d+)?'/);
+	assert.match(esmExample, /manifest: '\/systems\/efi-shell-canvas-vga\.vnext\.json'/);
+	assert.match(esmExample, /vm\.on\('',/);
+	assert.match(esmExample, /vm\.serial\.send\(/);
 	assert.match(esmExample, /vm\.display\.mount\(/);
+	assert.doesNotMatch(esmExample, /\bsystem:/);
+	assert.doesNotMatch(esmExample, /qemuModule|engineFactory/);
+	assert.doesNotMatch(esmExample, /\bengine:/);
 	assert.doesNotMatch(esmExample, /\/src\//);
 	assert.doesNotMatch(esmExample, /\/lib\/host/);
 	assert.doesNotMatch(esmExample, /uboot-qfw-probe/);

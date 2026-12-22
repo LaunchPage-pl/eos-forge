@@ -23,6 +23,12 @@ class ForgeError extends Error {
 class ForgeConfigError extends ForgeError {
 	constructor(message, details = {}) { super(message, 'FORGE_CONFIG_ERROR', details); this.name = 'ForgeConfigError'; }
 }
+class ForgeManifestError extends ForgeConfigError {
+	constructor(message, details = {}) { super(message, details); this.name = 'ForgeManifestError'; }
+}
+class ForgeResourceError extends ForgeError {
+	constructor(message, details = {}) { super(message, 'FORGE_RESOURCE_ERROR', details); this.name = 'ForgeResourceError'; }
+}
 class ForgeUnsupportedError extends ForgeError {
 	constructor(operation, reason, code = 'FORGE_UNSUPPORTED') {
 		super(`${operation} is not supported: ${reason}`, code, { operation });
@@ -53,32 +59,90 @@ function safeUrl(spec, base, label) {
 	return url.href;
 }
 async function fetchJson(url, label) {
-	const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
-	if (!response.ok) throw new ForgeConfigError(`${label} could not be fetched: HTTP ${response.status}`, { url, status: response.status });
-	return await response.json();
+	const MAX_BYTES = 256 * 1024;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(new Error('timeout')), 30_000);
+	let response;
+	try {
+		response = await fetch(url, { mode: 'cors', credentials: 'omit', signal: controller.signal });
+	} catch (error) {
+		throw new ForgeResourceError(`cannot download ${label}: ${url}: ${error.message}`, { url, cause: error });
+	}
+	try {
+		if (!response.ok) throw new ForgeResourceError(`${label} could not be fetched: HTTP ${response.status}`, { url, status: response.status });
+		const declared = Number(response.headers?.get?.('content-length'));
+		if (Number.isFinite(declared) && declared > MAX_BYTES) {
+			throw new ForgeResourceError(`${label} is too large: ${declared} bytes exceeds the ${MAX_BYTES} byte limit`, { url });
+		}
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (bytes.length > MAX_BYTES) throw new ForgeResourceError(`${label} is too large: ${bytes.length} bytes`, { url });
+		try { return JSON.parse(new TextDecoder().decode(bytes)); }
+		catch (error) { throw new ForgeManifestError(`${label} is not valid JSON: ${error.message}`, { url, cause: error }); }
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
-function validateManifest(input) {
-	if (!isPlainObject(input)) throw new ForgeConfigError('Manifest must be a JSON object');
-	if (input.schema !== SCHEMA_ID) throw new ForgeConfigError(`Manifest schema must be "${SCHEMA_ID}"`);
-	if (input.engine !== undefined) throw new ForgeConfigError('Manifest must not contain "engine" (Q2)');
-	if (input.system !== undefined) throw new ForgeConfigError('Manifest must not contain "system"; use top-level manifest (Q3)');
-	const allowed = new Set(['schema','name','description','notes','memory','bootOrder','firmware','uefi','kernel','initrd','cmdline','media','display','input','backend']);
-	for (const key of Object.keys(input)) if (!allowed.has(key)) throw new ForgeConfigError(`Manifest contains unknown key "${key}"`);
-	if (typeof input.name !== 'string' || !input.name.trim()) throw new ForgeConfigError('Manifest "name" is required');
+function validateManifest(input, baseUrl) {
+	if (!isPlainObject(input)) throw new ForgeManifestError('Manifest must be a JSON object');
+	if (input.schema === 'forge-system/v1') {
+		throw new ForgeManifestError('legacy forge-system/v1 is not supported in vnext; migrate to forge-manifest/v1');
+	}
+	if (input.schema !== SCHEMA_ID) throw new ForgeManifestError(`Manifest schema must be "${SCHEMA_ID}"`);
+	if (input.engine !== undefined) throw new ForgeManifestError('Manifest must not contain "engine" (Q2; use options.backend)');
+	if (input.system !== undefined) throw new ForgeManifestError('Manifest must not contain "system"; use top-level manifest (Q3)');
+	const allowed = new Set(['schema','name','description','notes','memory','template','bootOrder','firmware','uefi','kernel','initrd','cmdline','ovmfCode','ovmfVars','media','display','input']);
+	for (const key of Object.keys(input)) if (!allowed.has(key)) throw new ForgeManifestError(`Manifest contains unknown key "${key}"`);
+	if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 63) {
+		throw new ForgeManifestError('Manifest "name" is required (1..63 characters)');
+	}
+	if (input.template === true) throw new ForgeManifestError('Manifest template must be false or omitted');
 	const memory = input.memory ?? 134217728;
 	if (!Number.isInteger(memory) || memory < 16 * 1024 * 1024 || memory > 1024 * 1024 * 1024 || (memory & (memory - 1)) !== 0) {
-		throw new ForgeConfigError('Manifest "memory" must be a power of two between 16 MiB and 1 GiB');
+		throw new ForgeManifestError('Manifest "memory" must be a power of two between 16 MiB and 1 GiB');
 	}
 	const manifest = structuredClone(input);
 	manifest.memory = memory;
 	manifest.display = manifest.display ?? { width: 1024, height: 768, depth: 32, backend: 'sdl' };
-	if (!isPlainObject(manifest.display)) throw new ForgeConfigError('Manifest "display" must be an object');
+	if (!isPlainObject(manifest.display)) throw new ForgeManifestError('Manifest "display" must be an object');
 	manifest.display.backend = manifest.display.backend ?? 'sdl';
-	manifest.input = manifest.input ?? { backend: manifest.display.backend === 'none' ? 'none' : 'sdl' };
-	if (!isPlainObject(manifest.input)) throw new ForgeConfigError('Manifest "input" must be an object');
-	if (!['sdl','none'].includes(manifest.display.backend)) throw new ForgeConfigError('Manifest display.backend must be "sdl" or "none"');
-	if (!['sdl','none'].includes(manifest.input.backend)) throw new ForgeConfigError('Manifest input.backend must be "sdl" or "none"');
+	if (!['sdl','none'].includes(manifest.display.backend)) throw new ForgeManifestError('Manifest display.backend must be "sdl" or "none"');
+	const defaultInputBackend = manifest.display.backend === 'none' ? 'none' : 'sdl';
+	manifest.input = manifest.input ?? { backend: defaultInputBackend, keyboard: defaultInputBackend, mouse: defaultInputBackend };
+	if (!isPlainObject(manifest.input)) throw new ForgeManifestError('Manifest "input" must be an object');
+	const inputKeys = new Set(['backend','keyboard','mouse']);
+	for (const key of Object.keys(manifest.input)) if (!inputKeys.has(key)) throw new ForgeManifestError(`Manifest input contains unknown key "${key}"`);
+	manifest.input.backend = manifest.input.backend ?? manifest.input.keyboard ?? defaultInputBackend;
+	if (!['sdl','none'].includes(manifest.input.backend)) throw new ForgeManifestError('Manifest input.backend must be "sdl" or "none"');
+	if (manifest.input.keyboard !== undefined && !['sdl','none'].includes(manifest.input.keyboard)) {
+		throw new ForgeManifestError('Manifest input.keyboard must be "sdl" or "none"');
+	}
+	if (manifest.input.mouse !== undefined && !['sdl','none'].includes(manifest.input.mouse)) {
+		throw new ForgeManifestError('Manifest input.mouse must be "sdl" or "none"');
+	}
+	// Guest resources are untrusted URLs; resolve and validate them against the
+	// manifest's base URL (or explicit baseUrl for inline object manifests).
+	const base = baseUrl || 'http://localhost/';
+	const resource = (spec, label) => { safeUrl(spec, base, label); };
+	for (const key of ['kernel', 'initrd', 'ovmfCode', 'ovmfVars']) {
+		if (manifest[key] !== undefined) resource(manifest[key], `manifest.${key}`);
+	}
+	if (manifest.uefi !== undefined) {
+		if (!isPlainObject(manifest.uefi)) throw new ForgeManifestError('Manifest "uefi" must be an object');
+		for (const key of Object.keys(manifest.uefi)) {
+			if (!['backend','rom','code','vars'].includes(key)) throw new ForgeManifestError(`Manifest uefi contains unknown key "${key}"`);
+			if (['rom','code','vars'].includes(key)) resource(manifest.uefi[key], `manifest.uefi.${key}`);
+		}
+	}
+	if (manifest.media !== undefined) {
+		if (!Array.isArray(manifest.media) || manifest.media.length > 8) throw new ForgeManifestError('Manifest "media" must be an array of at most 8 items');
+		for (const item of manifest.media) {
+			if (!isPlainObject(item)) throw new ForgeManifestError('Manifest media items must be objects');
+			resource(item.url, 'manifest.media[].url');
+		}
+	}
+	const hasBootSource = manifest.kernel !== undefined || manifest.media?.length > 0 || manifest.firmware === 'uefi';
+	if (!hasBootSource) throw new ForgeManifestError('Manifest needs a boot source: "kernel", "media", or firmware "uefi"');
 	return Object.freeze(manifest);
 }
 
@@ -87,9 +151,9 @@ async function normalizeManifest(manifestOption, baseUrl) {
 	if (typeof manifestOption === 'string') {
 		const url = safeUrl(manifestOption, baseUrl, 'manifest');
 		const json = await fetchJson(url, 'manifest');
-		return { manifest: validateManifest(json), manifestUrl: url };
+		return { manifest: validateManifest(json, url), manifestUrl: url };
 	}
-	if (isPlainObject(manifestOption)) return { manifest: validateManifest(manifestOption), manifestUrl: null };
+	if (isPlainObject(manifestOption)) return { manifest: validateManifest(manifestOption, baseUrl), manifestUrl: null };
 	throw new ForgeConfigError('options.manifest must be an object or URL string');
 }
 
@@ -145,8 +209,13 @@ class ForgeVM {
 		this._pending = new Map();
 		this._seq = 0;
 		this._destroyed = false;
+		// Q7: bounded main-thread event queue, drained in microtasks (never Atomics.wait).
+		this._eventQueue = [];
+		this._eventDrainScheduled = false;
+		this._eventSeq = 0;
+		this._eventDropped = 0;
 		this.display = Object.freeze({
-			capabilities: Object.freeze({ framebuffer: true, serialConsole: true, keyboard: true, mouse: true }),
+			capabilities: Object.freeze({ framebuffer: true, serialConsole: true, keyboard: true, mouse: true, gop: false }),
 			mount: (element) => this._mountDisplay(element),
 			unmount: () => this._unmountDisplay(),
 		});
@@ -157,7 +226,17 @@ class ForgeVM {
 			readStagedAsset: async () => { throw new ForgeUnsupportedError('vm.fs.readStagedAsset', 'staged asset read requires an active backend runtime'); },
 		});
 		this.serial = Object.freeze({
+			capabilities: Object.freeze({ text: true, route: 'serial-pty' }),
 			send: async (text) => this._serialSend(text),
+		});
+		this.runtime = Object.freeze({
+			info: () => Object.freeze({
+				runtime: 'vnext',
+				backend: this._backend?.type || 'qemu-wasm',
+				execution: 'worker',
+				crossOriginIsolated: typeof globalThis !== 'undefined' && globalThis.crossOriginIsolated === true,
+				mainThreadBlocking: 'unknown',
+			}),
 		});
 	}
 	manifest() { return structuredClone(this._manifest); }
@@ -219,7 +298,7 @@ class ForgeVM {
 			const msg = data.message ?? data.msg ?? '';
 			const code = data.code ?? 0;
 			if (name === 'state') this._state = this._mapState(msg);
-			this.emit(name, msg, code);
+			this._enqueueEvent({ name, msg, code, seq: data.seq ?? ++this._eventSeq });
 			return;
 		}
 		if (data.type === 'rpc-result') {
@@ -228,6 +307,45 @@ class ForgeVM {
 			this._pending.delete(data.id);
 			if (data.ok) pending.resolve(data.result);
 			else pending.reject(new ForgeWorkerError(data.error?.message || 'worker rpc failed', data.error || {}));
+		}
+	}
+	_enqueueEvent(event) {
+		const MAX_QUEUE = 512;
+		const coalescable = (name) => name === 'serial' || name === 'display' || name === 'input';
+		if (this._eventQueue.length >= MAX_QUEUE) {
+			if (coalescable(event.name)) {
+				this._eventDropped++;
+				return;
+			}
+			// Control events are never silently lost: coalesce the oldest
+			// non-control event to make room, and report the overflow.
+			const index = this._eventQueue.findIndex((e) => coalescable(e.name));
+			if (index >= 0) {
+				this._eventDropped++;
+				this._eventQueue.splice(index, 1);
+			}
+		}
+		this._eventQueue.push(event);
+		if (!this._eventDrainScheduled) {
+			this._eventDrainScheduled = true;
+			queueMicrotask(() => this._drainEvents());
+		}
+	}
+	_drainEvents() {
+		this._eventDrainScheduled = false;
+		const BATCH = 128;
+		for (let i = 0; i < BATCH && this._eventQueue.length > 0; i++) {
+			const event = this._eventQueue.shift();
+			this.emit(event.name, event.msg, event.code);
+		}
+		if (this._eventDropped > 0) {
+			const dropped = this._eventDropped;
+			this._eventDropped = 0;
+			this.emit('warning', `event queue overflow; dropped ${dropped} events`);
+		}
+		if (this._eventQueue.length > 0) {
+			this._eventDrainScheduled = true;
+			queueMicrotask(() => this._drainEvents());
 		}
 	}
 	_rejectAllPending(err) {
@@ -251,8 +369,8 @@ class ForgeVM {
 	async start() {
 		if (this._destroyed) throw new ForgeConfigError('VM is destroyed');
 		if (this._started) return this;
-		if (!this._displayMounted) {
-			// Q8: canvas optional, warn when no display.
+		if (!this._displayMounted && this._manifest.display?.backend !== 'none') {
+			// Q8: canvas optional, warn when no display is mounted and display was requested.
 			this.emit('warning', 'no display found');
 		}
 		this._ensureWorker();
@@ -308,21 +426,38 @@ class ForgeVM {
 }
 
 const backendRegistry = new Map();
-function registerBackend(name, factory) {
+function registerBackend(nameOrDefinition, maybeFactory) {
+	let name, factory, capabilities;
+	if (isPlainObject(nameOrDefinition) && typeof nameOrDefinition.type === 'string') {
+		name = nameOrDefinition.type;
+		factory = nameOrDefinition.create;
+		capabilities = nameOrDefinition.capabilities;
+	} else {
+		name = nameOrDefinition;
+		factory = maybeFactory;
+	}
 	if (typeof name !== 'string' || !name.trim()) throw new ForgeConfigError('Backend name must be a non-empty string');
 	if (typeof factory !== 'function') throw new ForgeConfigError('Backend factory must be a function');
-	backendRegistry.set(name, factory);
+	backendRegistry.set(name, { factory, capabilities });
 	return Forge;
 }
 function listBackends() { return Array.from(backendRegistry.keys()); }
+function isForgeError(error) { return error instanceof ForgeError || (error && typeof error === 'object' && typeof error.code === 'string' && error.name?.startsWith('Forge')); }
 
 const Forge = {
 	version: VERSION,
-	engines: Object.freeze(['qemu-wasm']),
-	errors: Object.freeze({ ForgeError, ForgeConfigError, ForgeUnsupportedError, ForgeWorkerError, ForgeBackendError }),
+	limit: Object.freeze({ manifestBytes: 256 * 1024 }),
+	errors: Object.freeze({
+		ForgeError, ForgeConfigError, ForgeManifestError, ForgeResourceError,
+		ForgeUnsupportedError, ForgeWorkerError, ForgeBackendError,
+	}),
+	isForgeError,
 	async create(options = {}) {
 		if (!isPlainObject(options)) throw new ForgeConfigError('Forge.create options must be an object');
 		if ('system' in options) throw new ForgeConfigError('options.system is removed (Q3). Use options.manifest (object or URL).');
+		if ('qemuModule' in options || 'engineFactory' in options) {
+			throw new ForgeConfigError('options.qemuModule and options.engineFactory are removed (Q10); use options.backend or Forge.registerBackend().');
+		}
 		const runtime = options.runtime ?? 'vnext'; // Q4
 		if (runtime !== 'vnext') throw new ForgeConfigError(`Unsupported runtime "${runtime}". Only "vnext" is supported (Q4/Q5).`);
 		const baseUrl = options.baseUrl || (typeof document !== 'undefined' ? document.baseURI : (globalThis.location?.href || 'http://localhost/'));
@@ -333,11 +468,24 @@ const Forge = {
 			throw new ForgeBackendError(`Backend "${backend.type}" is not registered`, { registered: listBackends() });
 		}
 		if (backend.module) safeUrl(backend.module, baseUrl, 'backend.module'); // /machine/ safety applies by policy
+		// Q11: a backend may narrow or reject the manifest's display/input intent.
+		const registered = backendRegistry.get(backend.type);
+		const caps = registered?.capabilities;
+		if (caps?.display && !caps.display.includes(manifest.display.backend)) {
+			throw new ForgeBackendError(`Backend "${backend.type}" does not support display.backend "${manifest.display.backend}"`, {
+				supported: caps.display,
+			});
+		}
+		if (caps?.input && manifest.input.backend === 'sdl' && caps.input.keyboard === false) {
+			throw new ForgeBackendError(`Backend "${backend.type}" does not support SDL input declared by the manifest`, {
+				input: caps.input,
+			});
+		}
 		const vm = new ForgeVM({ manifest, manifestUrl, backend, workerUrl: options.workerUrl });
 		return vm;
 	},
-	validateManifest(input) {
-		try { return { valid: true, errors: [], value: validateManifest(input) }; }
+	validateManifest(input, context) {
+		try { return { valid: true, errors: [], value: validateManifest(input, context?.base || context?.systemUrl) }; }
 		catch (e) { return { valid: false, errors: [e.message], value: null }; }
 	},
 	registerBackend,
@@ -346,4 +494,8 @@ const Forge = {
 };
 
 export default Forge;
-export { Forge, ForgeVM, ForgeError, ForgeConfigError, ForgeUnsupportedError, ForgeWorkerError, ForgeBackendError, validateManifest, registerBackend, EVENT_NAMES, STATE_NAMES, VERSION };
+export {
+	Forge, ForgeVM, ForgeError, ForgeConfigError, ForgeManifestError, ForgeResourceError,
+	ForgeUnsupportedError, ForgeWorkerError, ForgeBackendError,
+	validateManifest, registerBackend, EVENT_NAMES, STATE_NAMES, VERSION,
+};

@@ -68,10 +68,13 @@ const vnextEsm = `/* Forge vNext - worker-managed VM API. */
 /* Generated from js/vnext.js by scripts/build-sdk.mjs. */
 ${vnextSource}
 `;
+const vnextGlobalBody = vnextSource
+	.replace(/import\.meta\.url/g, "(typeof document !== 'undefined' ? document.baseURI : (globalThis.location?.href || 'http://localhost/'))")
+	.replace(/export default Forge;[\s\S]*$/m, 'globalThis.ForgeVNext = Forge;\nif (typeof module === \'object\' && module.exports) module.exports = Forge;');
 const vnextGlobal = `/* Forge vNext - global wrapper (experimental). Prefer ESM import. */
 /* Generated from js/vnext.js by scripts/build-sdk.mjs. */
 (function(){
-${vnextSource.replace(/export default Forge;[\s\S]*$/m, 'globalThis.ForgeVNext = Forge;\nif (typeof module === \'object\' && module.exports) module.exports = Forge;')}
+${vnextGlobalBody}
 })();
 `;
 
@@ -82,6 +85,6 @@ await Promise.all([
 	writeFile(path.join(out, 'forge.esm.js'), esm),
 	writeFile(path.join(out, 'vnext.js'), vnextEsm),
 	writeFile(path.join(out, 'vnext.global.js'), vnextGlobal),
-	copyFile(path.join(root, 'js', 'vnext.worker.js'), path.join(out, 'vnext.worker.js')).catch(() => {}),
+	copyFile(path.join(root, 'js', 'vnext.worker.js'), path.join(out, 'vnext.worker.js')),
 ]);
 console.log(`wrote ${path.join(out, 'forge.js')}, forge.global.js, forge.esm.js, vnext.js, vnext.global.js, vnext.worker.js`);

@@ -1,44 +1,98 @@
-// vnext.worker.js - worker-side RPC stub for EOS Forge vNext.
-// Keeps main thread non-blocking; real QEMU/WASM execution must be wired here.
+// vnext.worker.js - worker-side RPC for EOS Forge vNext.
+// Keeps the main thread non-blocking: QEMU/WASM execution belongs here, and a
+// transferred OffscreenCanvas is rendered directly from this worker (Q5/Q8).
 // Protocol: {type:'rpc', id, method, params} -> {type:'rpc-result', id, ok, result|error}
-// Events: {type:'event', name, message, code}
+// Events:   {type:'event', seq, name, message, code}
 
 let running = false;
 let booted = false;
+let seq = 0;
+let canvas = null;
+let ctx = null;
+let frameTimer = null;
+let frame = 0;
 
 function postEvent(name, message = '', code = 0) {
-  self.postMessage({ type: 'event', name, message, code });
+	self.postMessage({ type: 'event', seq: ++seq, name, message, code });
+}
+
+function drawFrame() {
+	if (!ctx || !canvas) return;
+	frame++;
+	const w = canvas.width || 1024;
+	const h = canvas.height || 768;
+	ctx.fillStyle = '#0e1117';
+	ctx.fillRect(0, 0, w, h);
+	ctx.fillStyle = '#7dd3fc';
+	ctx.font = '24px system-ui, monospace';
+	ctx.fillText('EOS Forge vNext - OffscreenCanvas in Web Worker', 32, 56);
+	ctx.fillStyle = '#e6e9ef';
+	ctx.font = '18px system-ui, monospace';
+	ctx.fillText(`frame ${frame} | runtime: vnext | backend: stub`, 32, 92);
+	ctx.fillStyle = '#2b3240';
+	ctx.fillRect(32, 116, w - 64, 2);
+}
+
+function attachCanvas(offscreen) {
+	if (!offscreen || typeof offscreen.getContext !== 'function') return false;
+	canvas = offscreen;
+	ctx = offscreen.getContext('2d');
+	if (!ctx) return false;
+	drawFrame();
+	clearInterval(frameTimer);
+	frameTimer = setInterval(drawFrame, 100); // worker-owned; never blocks main thread
+	return true;
+}
+
+function releaseCanvas() {
+	clearInterval(frameTimer);
+	frameTimer = null;
+	canvas = null;
+	ctx = null;
 }
 
 self.onmessage = async (ev) => {
-  const data = ev.data || {};
-  if (data.type !== 'rpc') return;
-  const { id, method, params } = data;
-  const ok = (result) => self.postMessage({ type: 'rpc-result', id, ok: true, result });
-  const fail = (error) => self.postMessage({ type: 'rpc-result', id, ok: false, error: { message: error?.message || String(error), code: error?.code || 'FORGE_WORKER_ERROR' } });
-  try {
-    switch (method) {
-      case 'start': {
-        // Placeholder: real implementation should load QEMU wasm/module in worker and attach OffscreenCanvas.
-        // Q8: no display is allowed; absence handled on main thread warning.
-        booted = true; running = true;
-        postEvent('boot', 'vnext worker started (stub)');
-        postEvent('state', 'running');
-        return ok({ started: true, stub: true, hasDisplay: !!params?.hasDisplay });
-      }
-      case 'pause': running = false; postEvent('state', 'paused'); return ok({ paused: true });
-      case 'resume': running = true; postEvent('state', 'running'); return ok({ resumed: true });
-      case 'stop': running = false; postEvent('state', 'stopped'); return ok({ stopped: true });
-      case 'destroy': running = false; booted = false; postEvent('state', 'stopped'); return ok({ destroyed: true });
-      case 'serial.send': {
-        // Q9: serial/PTY delivery would go to QEMU here. Stub acknowledges.
-        postEvent('serial', String(params?.text ?? ''));
-        return ok({ accepted: true, bytes: String(params?.text ?? '').length });
-      }
-      default:
-        return fail(new Error(`Unknown worker RPC method: ${method}`));
-    }
-  } catch (e) {
-    return fail(e);
-  }
+	const data = ev.data || {};
+	if (data.type !== 'rpc') return;
+	const { id, method, params } = data;
+	const ok = (result) => self.postMessage({ type: 'rpc-result', id, ok: true, result });
+	const fail = (error) => self.postMessage({
+		type: 'rpc-result', id, ok: false,
+		error: { message: error?.message || String(error), code: error?.code || 'FORGE_WORKER_ERROR' },
+	});
+	try {
+		switch (method) {
+			case 'start': {
+				// Real QEMU/WASM execution is wired here by the backend; the stub
+				// proves worker lifecycle, event streaming and OffscreenCanvas rendering.
+				booted = true;
+				running = true;
+				postEvent('boot', 'vnext worker started (stub; no QEMU backend attached)');
+				const canvasAttached = attachCanvas(params?.canvas);
+				postEvent('display', canvasAttached ? 'offscreen-canvas-rendered' : 'no display found');
+				postEvent('state', 'running');
+				return ok({ started: true, stub: true, canvasAttached, hasDisplay: !!params?.hasDisplay });
+			}
+			case 'pause': running = false; postEvent('state', 'paused'); return ok({ paused: true });
+			case 'resume': running = true; postEvent('state', 'running'); return ok({ resumed: true });
+			case 'stop': running = false; releaseCanvas(); postEvent('state', 'stopped'); return ok({ stopped: true });
+			case 'destroy': running = false; booted = false; releaseCanvas(); postEvent('state', 'stopped'); return ok({ destroyed: true });
+			case 'serial.send': {
+				// Q9: real delivery goes to the PTY/QEMU backend here.
+				postEvent('serial', String(params?.text ?? ''));
+				return ok({ accepted: true, bytes: String(params?.text ?? '').length });
+			}
+			case 'event.burst': {
+				// Q7 non-blocking test helper: flood the event channel without
+				// waiting synchronously on the main thread.
+				const count = Math.min(Math.max(Number(params?.count) || 0, 0), 10000);
+				for (let i = 0; i < count; i++) postEvent('serial', `burst:${i}\n`);
+				return ok({ sent: count });
+			}
+			default:
+				return fail(new Error(`Unknown worker RPC method: ${method}`));
+		}
+	} catch (e) {
+		return fail(e);
+	}
 };
