@@ -8,6 +8,11 @@
 
 const VERSION = '2.0.0-vnext';
 const SCHEMA_ID = 'forge-manifest/v1';
+// Runtime assets belong to the SDK origin, never to the untrusted manifest.
+const SDK_BASE = (() => {
+	try { return new URL('./', import.meta.url).href; }
+	catch { return globalThis.location?.href || 'http://localhost/'; }
+})();
 const EVENT_NAMES = Object.freeze([
 	'ready', 'warning', 'error', 'state', 'boot', 'display', 'input', 'backend', 'serial', '*'
 ]);
@@ -159,6 +164,50 @@ async function normalizeManifest(manifestOption, baseUrl) {
 	throw new ForgeConfigError('options.manifest must be an object or URL string');
 }
 
+// Translate the validated manifest into the QEMU/EOS host config. All runtime
+// paths come from the SDK origin; guest resources are resolved against the
+// manifest URL (or the caller's baseUrl for inline object manifests).
+function toEngineConfig(manifest, baseUrl) {
+	const machine = new URL('./machine/', SDK_BASE).href;
+	const resolve = (spec) => new URL(spec, baseUrl).href;
+	const config = {
+		version: 1,
+		name: manifest.name,
+		memory: manifest.memory,
+		vga_memory: 8 * 1024 * 1024,
+		qemu_wasm: new URL('qemu.wasm', machine).href,
+		qemu_js: new URL('qemu.js', machine).href,
+		boot_order: manifest.bootOrder || 'hdd',
+		firmware: manifest.firmware || 'bios',
+		devices: { keyboard: false, mouse: false },
+		display: { ...manifest.display, backend: manifest.display.backend || 'sdl' },
+		media: (manifest.media || []).map((entry) => ({
+			type: entry.type, url: resolve(entry.url), async: entry.async,
+			interface: entry.interface || 'virtio',
+			transport: entry.transport || 'transitional',
+		})),
+	};
+	if (config.firmware === 'uefi') {
+		if (manifest.uefi?.rom) {
+			config.uefi_rom = resolve(manifest.uefi.rom);
+			config.uefi_backend = manifest.uefi.backend || 'u-boot';
+			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
+		} else {
+			config.uefi_backend = manifest.uefi?.backend || 'ovmf';
+			if (manifest.ovmfCode) config.ovmf_code = resolve(manifest.ovmfCode);
+			if (manifest.ovmfVars) config.ovmf_vars = resolve(manifest.ovmfVars);
+			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
+		}
+	} else {
+		config.bios = new URL('pc-bios/bios-256k.bin', machine).href;
+		config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
+	}
+	if (manifest.kernel) config.kernel = resolve(manifest.kernel);
+	if (manifest.initrd) config.initrd = resolve(manifest.initrd);
+	if (manifest.cmdline) config.cmdline = manifest.cmdline;
+	return config;
+}
+
 function makeEmitter() {
 	const listeners = new Map();
 	const on = (name, handler) => {
@@ -196,9 +245,10 @@ function makeEmitter() {
 }
 
 class ForgeVM {
-	constructor({ manifest, manifestUrl, backend, workerUrl }) {
+	constructor({ manifest, manifestUrl, baseUrl, backend, workerUrl }) {
 		this._manifest = manifest;
 		this._manifestUrl = manifestUrl;
+		this._baseUrl = baseUrl;
 		this._backend = backend;
 		this._workerUrl = workerUrl;
 		this._worker = null;
@@ -381,6 +431,8 @@ class ForgeVM {
 			manifestUrl: this._manifestUrl,
 			backend: this._backend,
 			hasDisplay: this._displayMounted,
+			engineConfig: toEngineConfig(this._manifest, this._manifestUrl || this._baseUrl),
+			sdkBase: SDK_BASE,
 		};
 		const transfer = [];
 		if (this._offscreen) {
@@ -420,8 +472,8 @@ class ForgeVM {
 	async _serialSend(text) {
 		if (this._destroyed) throw new ForgeConfigError('VM is destroyed');
 		const value = String(text ?? '');
-		this.emit('serial', value);
-		// Q9: serial/PTY channel. Worker backend may implement actual delivery.
+		// Q9: serial/PTY channel. Output comes back from the guest as a "serial"
+		// event; do not echo local input into the guest output stream.
 		if (this._worker) await this._rpc('serial.send', { text: value });
 		return this;
 	}
@@ -483,7 +535,7 @@ const ForgeVNext = {
 				input: caps.input,
 			});
 		}
-		const vm = new ForgeVM({ manifest, manifestUrl, backend, workerUrl: options.workerUrl });
+		const vm = new ForgeVM({ manifest, manifestUrl, baseUrl, backend, workerUrl: options.workerUrl });
 		return vm;
 	},
 	validateManifest(input, context) {
