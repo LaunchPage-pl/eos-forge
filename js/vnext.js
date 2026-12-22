@@ -244,6 +244,93 @@ function makeEmitter() {
 	return api;
 }
 
+// --- Physical keyboard bridge (PS/2 path, never COM1) ----------------------
+// The guest's SDL2 keyboard handler is registered inside the vNext Web Worker
+// (js/vnext.worker.js). The main thread only captures trusted DOM key events on
+// the focused canvas, maps them onto the legacy keyCode/location contract that
+// SDL2/Emscripten reads, and forwards them as asynchronous RPCs. Nothing here
+// touches WASM, the serial PTY or blocks the main thread.
+const KEYBOARD_ALLOWLIST = new Map([
+	['KeyA', [65, 0]], ['KeyB', [66, 0]], ['KeyC', [67, 0]], ['KeyD', [68, 0]], ['KeyE', [69, 0]],
+	['KeyF', [70, 0]], ['KeyG', [71, 0]], ['KeyH', [72, 0]], ['KeyI', [73, 0]], ['KeyJ', [74, 0]],
+	['KeyK', [75, 0]], ['KeyL', [76, 0]], ['KeyM', [77, 0]], ['KeyN', [78, 0]], ['KeyO', [79, 0]],
+	['KeyP', [80, 0]], ['KeyQ', [81, 0]], ['KeyR', [82, 0]], ['KeyS', [83, 0]], ['KeyT', [84, 0]],
+	['KeyU', [85, 0]], ['KeyV', [86, 0]], ['KeyW', [87, 0]], ['KeyX', [88, 0]], ['KeyY', [89, 0]], ['KeyZ', [90, 0]],
+	['Digit0', [48, 0]], ['Digit1', [49, 0]], ['Digit2', [50, 0]], ['Digit3', [51, 0]], ['Digit4', [52, 0]],
+	['Digit5', [53, 0]], ['Digit6', [54, 0]], ['Digit7', [55, 0]], ['Digit8', [56, 0]], ['Digit9', [57, 0]],
+	['Enter', [13, 0]], ['Backspace', [8, 0]],
+	['ArrowLeft', [37, 0]], ['ArrowUp', [38, 0]], ['ArrowRight', [39, 0]], ['ArrowDown', [40, 0]],
+	['ShiftLeft', [16, 1]], ['ShiftRight', [16, 2]],
+	['ControlLeft', [17, 1]], ['ControlRight', [17, 2]],
+	['AltLeft', [18, 1]], ['AltRight', [18, 2]],
+	['Space', [32, 0]],
+]);
+const KEYBOARD_MODIFIER_KEYCODES = new Set([16, 17, 18]);
+const KEYBOARD_LEGACY_KEYCODES = new Map();
+for (const [, [keyCode]] of KEYBOARD_ALLOWLIST) {
+	if (!KEYBOARD_MODIFIER_KEYCODES.has(keyCode) && !KEYBOARD_LEGACY_KEYCODES.has(keyCode)) KEYBOARD_LEGACY_KEYCODES.set(keyCode, [keyCode, 0]);
+}
+function isKeyboardInputEnabled(manifest) {
+	return manifest?.display?.backend === 'sdl'
+		&& manifest?.input?.backend === 'sdl'
+		&& (manifest?.input?.keyboard ?? 'sdl') !== 'none';
+}
+function keyboardNow() {
+	return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+}
+function resolveKeyboardMapping(event) {
+	const code = typeof event.code === 'string' ? event.code : '';
+	const direct = KEYBOARD_ALLOWLIST.get(code);
+	if (direct) {
+		let location = direct[1];
+		// Left/right modifiers keep the location implied by their code; other
+		// allowed keys accept an explicit DOM location (0..3) when present.
+		if (location === 0 && (event.location === 1 || event.location === 2 || event.location === 3)) location = event.location;
+		return [direct[0], location];
+	}
+	const legacy = Number(event.keyCode);
+	if (!Number.isFinite(legacy)) return null;
+	if (KEYBOARD_MODIFIER_KEYCODES.has(legacy)) {
+		return (event.location === 1 || event.location === 2) ? [legacy, event.location] : null;
+	}
+	return KEYBOARD_LEGACY_KEYCODES.get(legacy) || null;
+}
+function truncateUtf8(value, maxBytes) {
+	if (typeof value !== 'string') return '';
+	// ASCII fast path (all allowlisted key/code names); otherwise trim whole
+	// code points until the UTF-8 byte budget fits.
+	if (value.length <= maxBytes && /^[\x00-\x7f]*$/.test(value)) return value;
+	let out = '';
+	let bytes = 0;
+	for (const ch of value) {
+		const size = ch.codePointAt(0) <= 0x7f ? 1 : ch.codePointAt(0) <= 0x7ff ? 2 : ch.codePointAt(0) <= 0xffff ? 3 : 4;
+		if (bytes + size > maxBytes) break;
+		out += ch;
+		bytes += size;
+	}
+	return out;
+}
+function buildKeyboardPayload(event, type, mapping) {
+	const [keyCode, location] = mapping;
+	const code = truncateUtf8(event.code, 31);
+	const key = truncateUtf8(event.key, 31);
+	return {
+		type,
+		keyCode,
+		location,
+		ctrlKey: !!event.ctrlKey,
+		shiftKey: !!event.shiftKey,
+		altKey: !!event.altKey,
+		metaKey: !!event.metaKey,
+		repeat: type === 'keydown' ? !!event.repeat : false,
+		timeStamp: Number.isFinite(event.timeStamp) ? event.timeStamp : keyboardNow(),
+		key,
+		code,
+		which: keyCode,
+		charCode: 0,
+	};
+}
+
 class ForgeVM {
 	constructor({ manifest, manifestUrl, baseUrl, backend, workerUrl }) {
 		this._manifest = manifest;
@@ -257,6 +344,15 @@ class ForgeVM {
 		this._canvas = null;
 		this._offscreen = null;
 		this._displayMounted = false;
+		this._keyboardEnabled = isKeyboardInputEnabled(manifest);
+		this._pressedKeys = new Map();
+		this._keyboardTarget = null;
+		this._keyboardListeners = null;
+		this._keyboardOptions = null;
+		this._onCanvasKeyDown = null;
+		this._onCanvasKeyUp = null;
+		this._onCanvasBlur = null;
+		this._onVisibilityChange = null;
 		this._events = makeEmitter();
 		this._pending = new Map();
 		this._seq = 0;
@@ -300,6 +396,10 @@ class ForgeVM {
 	_mountDisplay(element) {
 		if (this._destroyed) throw new ForgeConfigError('VM is destroyed');
 		if (!element) throw new ForgeConfigError('display.mount requires a canvas element');
+		if (this._keyboardListeners) {
+			this._releaseAllKeys();
+			this._detachKeyboard();
+		}
 		const tag = String(element.tagName || '').toLowerCase();
 		if (tag !== 'canvas') {
 			// Serial/text mount is allowed as no-canvas display target.
@@ -314,14 +414,100 @@ class ForgeVM {
 		this._canvas = element;
 		this._offscreen = element.transferControlToOffscreen(); // Q5/Q8: canvas on worker
 		this._displayMounted = true;
+		this._attachKeyboard(element);
 		this.emit('display', 'mounted-offscreen-canvas');
 		return this;
 	}
 	_unmountDisplay() {
+		this._releaseAllKeys();
+		this._detachKeyboard();
 		this._canvas = null;
 		this._offscreen = null;
 		this._displayMounted = false;
 		return this;
+	}
+	_attachKeyboard(element) {
+		if (!this._keyboardEnabled || !element || typeof element.addEventListener !== 'function') return;
+		// Make the canvas focusable only when the consumer did not choose a tabindex.
+		const hasTabindex = typeof element.hasAttribute === 'function' && element.hasAttribute('tabindex');
+		if (!hasTabindex) element.tabIndex = 0;
+		this._keyboardTarget = element;
+		this._keyboardOptions = { passive: false };
+		this._onCanvasKeyDown = (event) => this._handleCanvasKey(event, 'keydown');
+		this._onCanvasKeyUp = (event) => this._handleCanvasKey(event, 'keyup');
+		this._onCanvasBlur = () => this._releaseAllKeys();
+		element.addEventListener('keydown', this._onCanvasKeyDown, this._keyboardOptions);
+		element.addEventListener('keyup', this._onCanvasKeyUp, this._keyboardOptions);
+		element.addEventListener('blur', this._onCanvasBlur);
+		if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+			this._onVisibilityChange = () => {
+				if (document.visibilityState === 'hidden' || document.hidden === true) this._releaseAllKeys();
+			};
+			document.addEventListener('visibilitychange', this._onVisibilityChange);
+		}
+		this._keyboardListeners = { element };
+	}
+	_detachKeyboard() {
+		const element = this._keyboardTarget;
+		if (element && typeof element.removeEventListener === 'function') {
+			try { element.removeEventListener('keydown', this._onCanvasKeyDown, this._keyboardOptions); } catch (_e) { /* listener already gone */ }
+			try { element.removeEventListener('keyup', this._onCanvasKeyUp, this._keyboardOptions); } catch (_e) { /* listener already gone */ }
+			try { element.removeEventListener('blur', this._onCanvasBlur); } catch (_e) { /* listener already gone */ }
+		}
+		if (this._onVisibilityChange && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+			try { document.removeEventListener('visibilitychange', this._onVisibilityChange); } catch (_e) { /* listener already gone */ }
+		}
+		this._keyboardTarget = null;
+		this._keyboardListeners = null;
+		this._keyboardOptions = null;
+		this._onCanvasKeyDown = null;
+		this._onCanvasKeyUp = null;
+		this._onCanvasBlur = null;
+		this._onVisibilityChange = null;
+	}
+	_canSendKeyboard() {
+		return !this._destroyed && this._keyboardEnabled && this._displayMounted && this._state === 'running';
+	}
+	_sendKeyRpc(payload) {
+		if (!this._canSendKeyboard()) return false;
+		try {
+			// Fire-and-forget async RPC: the worker acknowledges with {accepted, delivered}.
+			const pending = this._rpc('input.key', payload);
+			if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+			return true;
+		} catch (_e) {
+			return false;
+		}
+	}
+	_handleCanvasKey(event, type) {
+		if (!event || !this._canSendKeyboard()) return;
+		if (event.target !== this._canvas || event.isTrusted !== true) return;
+		const mapping = resolveKeyboardMapping(event);
+		if (!mapping) return; // unmapped keys keep their normal browser behaviour
+		if (typeof event.preventDefault === 'function') event.preventDefault();
+		const payload = buildKeyboardPayload(event, type, mapping);
+		// keyCode+location uniquely identifies every allowlisted key (including
+		// left/right modifiers) and stays stable if keyup lacks `code`.
+		const identity = `${payload.keyCode}:${payload.location}`;
+		if (type === 'keydown') this._pressedKeys.set(identity, payload);
+		else this._pressedKeys.delete(identity);
+		this._sendKeyRpc(payload);
+	}
+	_releaseAllKeys() {
+		if (!this._pressedKeys || this._pressedKeys.size === 0) return;
+		const held = Array.from(this._pressedKeys.values()).reverse();
+		this._pressedKeys.clear();
+		if (!this._canSendKeyboard()) return;
+		const timeStamp = keyboardNow();
+		for (const entry of held) {
+			this._sendKeyRpc({
+				...entry,
+				type: 'keyup',
+				repeat: false,
+				ctrlKey: false, shiftKey: false, altKey: false, metaKey: false,
+				timeStamp,
+			});
+		}
 	}
 
 	_ensureWorker() {
@@ -433,6 +619,7 @@ class ForgeVM {
 			hasDisplay: this._displayMounted,
 			engineConfig: toEngineConfig(this._manifest, this._manifestUrl || this._baseUrl),
 			sdkBase: SDK_BASE,
+			keyboardEnabled: this._keyboardEnabled,
 		};
 		const transfer = [];
 		if (this._offscreen) {
@@ -456,11 +643,13 @@ class ForgeVM {
 	}
 	async pause() { this._ensureWorker(); await this._rpc('pause'); this._state = 'paused'; this.emit('state', 'paused'); return this; }
 	async resume() { this._ensureWorker(); await this._rpc('resume'); this._state = 'running'; this.emit('state', 'running'); return this; }
-	async stop() { if (!this._worker) { this._state = 'stopped'; return this; } await this._rpc('stop'); this._state = 'stopped'; this.emit('state', 'stopped'); return this; }
+	async stop() { this._pressedKeys.clear(); if (!this._worker) { this._state = 'stopped'; return this; } await this._rpc('stop'); this._state = 'stopped'; this.emit('state', 'stopped'); return this; }
 	async reset() { throw new ForgeUnsupportedError('vm.reset', 'runtime reset is not implemented for vnext worker backend yet', 'FORGE_RESET_UNSUPPORTED'); }
 	async destroy() {
 		if (this._destroyed) return this;
 		this._destroyed = true;
+		this._pressedKeys.clear();
+		this._detachKeyboard();
 		try { if (this._worker) await this._rpc('destroy'); } catch (_e) { /* best effort */ }
 		try { this._worker?.terminate(); } catch (_e) {}
 		this._worker = null;

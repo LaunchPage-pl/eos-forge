@@ -18,6 +18,143 @@ let bootPromise = null;
 let frameStats = { puts: 0, lit: 0, width: 0, height: 0, sample: null };
 const wrappedContexts = new WeakSet();
 
+// --- Keyboard bridge (PS/2 path) -------------------------------------------
+// SDL2/Emscripten registers keydown/keyup/keypress on `window`, which the DOM
+// shim aliases to the worker global (`self`). A real worker never receives
+// browser keyboard events, so those listeners are kept in a small registry and
+// dispatched when the main thread forwards a trusted key over the async
+// `input.key` RPC. The registered Emscripten handler copies the event into WASM
+// memory and reaches QEMU through the existing async proxy; nothing here
+// touches serial/COM1, blocks, or calls WASM exports directly.
+const KEYBOARD_EVENT_TYPES = new Set(['keydown', 'keyup', 'keypress']);
+// Same allowlist as js/vnext.js section 2.2: A-Z, 0-9, Enter, Backspace, arrows,
+// Shift/Ctrl/Alt, Space. The worker rejects any other keyCode.
+const KEYBOARD_ALLOWED_KEYCODES = new Set([
+	...Array.from({ length: 26 }, (_, i) => 65 + i),
+	...Array.from({ length: 10 }, (_, i) => 48 + i),
+	13, 8, 37, 38, 39, 40, 16, 17, 18, 32,
+]);
+const keyboardListeners = [];
+const keyboardAwareTargets = new WeakSet();
+let keyboardBridgeInstalled = false;
+let keyboardEnabled = false;
+let nativeSelfAdd = null;
+let nativeSelfRemove = null;
+
+function keyboardCapture(options) {
+	return typeof options === 'boolean' ? options : !!(options && options.capture);
+}
+function addKeyboardListener(target, type, listener, options) {
+	if (!KEYBOARD_EVENT_TYPES.has(type) || listener == null) return;
+	const capture = keyboardCapture(options);
+	if (keyboardListeners.some((entry) => entry.target === target && entry.type === type && entry.listener === listener && entry.capture === capture)) return;
+	keyboardListeners.push({ target, type, listener, capture });
+}
+function removeKeyboardListener(target, type, listener, options) {
+	const capture = keyboardCapture(options);
+	for (let i = keyboardListeners.length - 1; i >= 0; i--) {
+		const entry = keyboardListeners[i];
+		if (entry.target === target && entry.type === type && entry.listener === listener && entry.capture === capture) {
+			keyboardListeners.splice(i, 1);
+		}
+	}
+}
+function attachKeyboardAwareShimTarget(target) {
+	if (!target || keyboardAwareTargets.has(target)) return;
+	keyboardAwareTargets.add(target);
+	// Shim targets have no native event system: keep only keyboard listeners.
+	target.addEventListener = (type, listener, options) => {
+		if (KEYBOARD_EVENT_TYPES.has(type)) addKeyboardListener(target, type, listener, options);
+	};
+	target.removeEventListener = (type, listener, options) => {
+		if (KEYBOARD_EVENT_TYPES.has(type)) removeKeyboardListener(target, type, listener, options);
+	};
+}
+function installWorkerKeyboardBridge() {
+	if (keyboardBridgeInstalled) return;
+	keyboardBridgeInstalled = true;
+	nativeSelfAdd = self.addEventListener.bind(self);
+	nativeSelfRemove = self.removeEventListener.bind(self);
+	const wrappedAdd = function addEventListener(type, listener, options) {
+		if (KEYBOARD_EVENT_TYPES.has(type)) {
+			addKeyboardListener(self, type, listener, options);
+			return;
+		}
+		return nativeSelfAdd(type, listener, options);
+	};
+	const wrappedRemove = function removeEventListener(type, listener, options) {
+		if (KEYBOARD_EVENT_TYPES.has(type)) {
+			removeKeyboardListener(self, type, listener, options);
+			return;
+		}
+		return nativeSelfRemove(type, listener, options);
+	};
+	try {
+		self.addEventListener = wrappedAdd;
+		self.removeEventListener = wrappedRemove;
+	} catch (_e) {
+		Object.defineProperty(self, 'addEventListener', { configurable: true, writable: true, value: wrappedAdd });
+		Object.defineProperty(self, 'removeEventListener', { configurable: true, writable: true, value: wrappedRemove });
+	}
+}
+function truncateKeyText(value, maxBytes = 31) {
+	if (typeof value !== 'string') return '';
+	if (value.length <= maxBytes && /^[\x00-\x7f]*$/.test(value)) return value;
+	let out = '';
+	let bytes = 0;
+	for (const ch of value) {
+		const point = ch.codePointAt(0);
+		const size = point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
+		if (bytes + size > maxBytes) break;
+		out += ch;
+		bytes += size;
+	}
+	return out;
+}
+function buildSyntheticEvent(payload) {
+	const keyCode = Number(payload.keyCode);
+	const now = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+	return {
+		type: payload.type,
+		timeStamp: Number.isFinite(payload.timeStamp) ? payload.timeStamp : now,
+		location: Number.isInteger(payload.location) && payload.location >= 0 && payload.location <= 3 ? payload.location : 0,
+		ctrlKey: !!payload.ctrlKey,
+		shiftKey: !!payload.shiftKey,
+		altKey: !!payload.altKey,
+		metaKey: !!payload.metaKey,
+		repeat: !!payload.repeat,
+		// keypress/SDL_TEXTINPUT is never forwarded; keydown/keyup carry no charCode.
+		charCode: 0,
+		keyCode,
+		which: keyCode,
+		key: truncateKeyText(payload.key),
+		code: truncateKeyText(payload.code),
+		char: '',
+		locale: '',
+		defaultPrevented: false,
+		preventDefault() { this.defaultPrevented = true; },
+	};
+}
+function dispatchKeyboardEvent(event) {
+	const snapshot = keyboardListeners.filter((entry) => entry.type === event.type);
+	let delivered = 0;
+	for (const entry of snapshot) {
+		if (!keyboardListeners.includes(entry)) continue; // removed by an earlier listener
+		try {
+			if (typeof entry.listener === 'function') entry.listener.call(entry.target, event);
+			else if (entry.listener && typeof entry.listener.handleEvent === 'function') entry.listener.handleEvent(event);
+			delivered++;
+		} catch (_e) { /* one failing listener must not block the others */ }
+	}
+	return delivered;
+}
+function isKeyboardEnabledForManifest(manifest) {
+	return manifest?.display?.backend === 'sdl'
+		&& manifest?.input?.backend === 'sdl'
+		&& (manifest?.input?.keyboard ?? 'sdl') !== 'none';
+}
+function clearKeyboardListeners() { keyboardListeners.length = 0; }
+
 function postEvent(name, message = '', code = 0) {
 	self.postMessage({ type: 'event', seq: ++seq, name, message, code });
 }
@@ -36,7 +173,7 @@ function drawStubFrame() {
 	ctx.fillRect(0, 0, w, h);
 	ctx.fillStyle = '#64748b';
 	ctx.font = '16px system-ui, monospace';
-	ctx.fillText('EOS Forge vNext - awaiting guest display (stub)', 24, 40);
+	ctx.fillText('EOS Forge vNext - awaiting guest display', 24, 40);
 }
 
 function markGuestDisplayReady() {
@@ -141,6 +278,7 @@ function ensureWorkerDomShim(sdkBase) {
 		getElementById: () => null,
 		querySelector: () => null, querySelectorAll: () => [],
 	};
+	attachKeyboardAwareShimTarget(globalThis.document);
 }
 
 function decorateGuestCanvas(offscreen, onFirstFrame) {
@@ -153,8 +291,7 @@ function decorateGuestCanvas(offscreen, onFirstFrame) {
 		left: 0, top: 0, width: offscreen.width, height: offscreen.height,
 		right: offscreen.width, bottom: offscreen.height,
 	});
-	offscreen.addEventListener = () => {};
-	offscreen.removeEventListener = () => {};
+	attachKeyboardAwareShimTarget(offscreen);
 	offscreen.focus = () => {};
 	offscreen.setAttribute = () => {};
 	offscreen.querySelector = () => null;
@@ -192,6 +329,9 @@ function decorateGuestCanvas(offscreen, onFirstFrame) {
 
 async function bootGuest({ engineConfig, sdkBase }) {
 	ensureWorkerDomShim(sdkBase);
+	installWorkerKeyboardBridge();
+	attachKeyboardAwareShimTarget(globalThis.document);
+	clearKeyboardListeners();
 	const machine = new URL('./machine/', sdkBase).href;
 	const { eos } = await import(new URL('eos-host.js', machine).href);
 	const guest = await eos.load({
@@ -239,6 +379,8 @@ async function bootGuest({ engineConfig, sdkBase }) {
 	postEvent('boot', 'qemu-wasm guest execution started');
 }
 
+installWorkerKeyboardBridge();
+
 self.onmessage = async (ev) => {
 	const data = ev.data || {};
 	if (data.type !== 'rpc') return;
@@ -253,6 +395,10 @@ self.onmessage = async (ev) => {
 			case 'start': {
 				booted = true;
 				running = true;
+				keyboardEnabled = typeof params?.keyboardEnabled === 'boolean'
+					? params.keyboardEnabled
+					: isKeyboardEnabledForManifest(params?.manifest);
+				clearKeyboardListeners();
 				postEvent('boot', 'vnext worker started');
 				const canvasAttached = attachCanvas(params?.canvas);
 				postEvent('display', canvasAttached ? 'offscreen-canvas-rendered' : 'no display found');
@@ -281,6 +427,8 @@ self.onmessage = async (ev) => {
 			case 'resume': running = true; try { await vm?.resume(); } catch (_) {} postEvent('state', 'running'); return ok({ resumed: true });
 			case 'stop': {
 				running = false;
+				keyboardEnabled = false;
+				clearKeyboardListeners();
 				try { await vm?.stop(); } catch (_) {}
 				vm = null; bootPromise = null;
 				releaseCanvas();
@@ -289,11 +437,32 @@ self.onmessage = async (ev) => {
 			}
 			case 'destroy': {
 				running = false; booted = false;
+				keyboardEnabled = false;
+				clearKeyboardListeners();
 				try { await vm?.destroy(); } catch (_) {}
 				vm = null; bootPromise = null;
 				releaseCanvas();
 				postEvent('state', 'stopped');
 				return ok({ destroyed: true });
+			}
+			case 'input.key': {
+				// Keyboard path: dispatch only to the intercepted Emscripten/SDL2
+				// listener. Never route keys through COM1/PTY helpers.
+				if (!keyboardEnabled) return ok({ accepted: false, delivered: 0, reason: 'keyboard-disabled' });
+				const key = params && typeof params === 'object' ? params : {};
+				if ((key.type !== 'keydown' && key.type !== 'keyup')
+					|| typeof key.keyCode !== 'number' || !Number.isInteger(key.keyCode)
+					|| !KEYBOARD_ALLOWED_KEYCODES.has(key.keyCode)) {
+					return ok({ accepted: false, delivered: 0, reason: 'invalid-key' });
+				}
+				if (key.location !== undefined && !(Number.isInteger(key.location) && key.location >= 0 && key.location <= 3)) {
+					return ok({ accepted: false, delivered: 0, reason: 'invalid-key' });
+				}
+				if (!running || !keyboardListeners.some((entry) => entry.type === key.type)) {
+					return ok({ accepted: false, delivered: 0, reason: 'no-key-handlers' });
+				}
+				const delivered = dispatchKeyboardEvent(buildSyntheticEvent(key));
+				return ok({ accepted: true, delivered, ...(delivered === 0 ? { reason: 'listener-error' } : {}) });
 			}
 			case 'serial.send': {
 				const text = String(params?.text ?? '');

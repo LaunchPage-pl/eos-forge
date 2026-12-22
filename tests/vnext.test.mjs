@@ -237,3 +237,462 @@ test('vnext worker source renders a transferred OffscreenCanvas on the worker', 
 	assert.match(source, /display\.guest-ready/);
 	assert.match(source, /case 'serial\.send'/);
 });
+
+// --- Physical keyboard bridge (PS/2 path) tests -----------------------------
+
+const EXPECTED_KEYS = [
+	...Array.from({ length: 26 }, (_, i) => [`Key${String.fromCharCode(65 + i)}`, String.fromCharCode(97 + i), 65 + i, 0]),
+	...Array.from({ length: 10 }, (_, i) => [`Digit${i}`, String(i), 48 + i, 0]),
+	['Enter', 'Enter', 13, 0],
+	['Backspace', 'Backspace', 8, 0],
+	['ArrowLeft', 'ArrowLeft', 37, 0],
+	['ArrowUp', 'ArrowUp', 38, 0],
+	['ArrowRight', 'ArrowRight', 39, 0],
+	['ArrowDown', 'ArrowDown', 40, 0],
+	['ShiftLeft', 'Shift', 16, 1],
+	['ShiftRight', 'Shift', 16, 2],
+	['ControlLeft', 'Control', 17, 1],
+	['ControlRight', 'Control', 17, 2],
+	['AltLeft', 'Alt', 18, 1],
+	['AltRight', 'Alt', 18, 2],
+	['Space', ' ', 32, 0],
+];
+
+function makeKeyboardMockCanvas() {
+	const listeners = new Map();
+	const offscreen = { width: 1024, height: 768, getContext: () => ({ fillRect() {}, putImageData() {} }) };
+	const canvas = {
+		tagName: 'CANVAS',
+		tabIndex: -1,
+		hasAttribute: () => false,
+		transferControlToOffscreen: () => offscreen,
+		addEventListener(type, listener, options) {
+			if (!listeners.has(type)) listeners.set(type, []);
+			listeners.get(type).push({ listener, capture: typeof options === 'boolean' ? options : !!options?.capture });
+		},
+		removeEventListener(type, listener, options) {
+			const list = listeners.get(type) || [];
+			const capture = typeof options === 'boolean' ? options : !!options?.capture;
+			const index = list.findIndex((entry) => entry.listener === listener && entry.capture === capture);
+			if (index >= 0) list.splice(index, 1);
+		},
+		dispatch(type, init = {}) {
+			for (const entry of [...(listeners.get(type) || [])]) {
+				entry.listener({ target: canvas, type, isTrusted: true, timeStamp: 1, ...init });
+			}
+		},
+		listenerCount(type) { return (listeners.get(type) || []).length; },
+	};
+	return canvas;
+}
+
+function makeRpcMockWorker() {
+	const rpc = [];
+	class MockWorker {
+		constructor(url) { this.url = url; }
+		postMessage(msg, transfer) {
+			rpc.push({ msg, transfer });
+			if (msg.type !== 'rpc') return;
+			let result = {};
+			if (msg.method === 'start') {
+				this.onmessage?.({ data: { type: 'event', seq: 1, name: 'state', message: 'running' } });
+				result = { started: true };
+			} else if (msg.method === 'input.key') {
+				result = { accepted: true, delivered: 1 };
+			} else if (msg.method === 'serial.send') {
+				result = { accepted: true, bytes: String(msg.params?.text ?? '').length, delivered: true };
+			}
+			this.onmessage?.({ data: { type: 'rpc-result', id: msg.id, ok: true, result } });
+		}
+		terminate() {}
+	}
+	return { rpc, MockWorker };
+}
+
+function keyEvents(rpc) {
+	return rpc.filter((entry) => entry.msg.method === 'input.key').map((entry) => entry.msg.params);
+}
+
+test('keyboard bridge maps every allowlisted key to input.key RPC (never serial) and sets preventDefault only for mapped keys', async () => {
+	const { rpc, MockWorker } = makeRpcMockWorker();
+	const originalWorker = globalThis.Worker;
+	globalThis.Worker = MockWorker;
+	try {
+		const vm1 = await Forge.create({ manifest: VALID_MANIFEST, workerUrl: 'http://127.0.0.1/mock-vnext.worker.js' });
+		const canvas = makeKeyboardMockCanvas();
+		vm1.display.mount(canvas);
+		assert.equal(canvas.tabIndex, 0, 'canvas without tabindex gets tabIndex=0');
+		assert.equal(canvas.listenerCount('keydown'), 1);
+		assert.equal(canvas.listenerCount('keyup'), 1);
+		assert.equal(canvas.listenerCount('blur'), 1);
+		await vm1.start();
+		rpc.length = 0;
+
+		for (const [code, key, keyCode, location] of EXPECTED_KEYS) {
+			let prevented = 0;
+			canvas.dispatch('keydown', { code, key, preventDefault() { prevented++; } });
+			canvas.dispatch('keyup', { code, key, preventDefault() { prevented++; } });
+			assert.equal(prevented, 2, `${code} must call preventDefault on keydown and keyup`);
+		}
+		const sent = keyEvents(rpc);
+		assert.equal(sent.length, EXPECTED_KEYS.length * 2);
+		EXPECTED_KEYS.forEach(([code, key, keyCode, location], index) => {
+			const down = sent[index * 2];
+			const up = sent[index * 2 + 1];
+			for (const [payload, type] of [[down, 'keydown'], [up, 'keyup']]) {
+				assert.equal(payload.type, type, `${code} ${type}`);
+				assert.equal(payload.keyCode, keyCode, `${code} keyCode`);
+				assert.equal(payload.which, keyCode, `${code} which`);
+				assert.equal(payload.location, location, `${code} location`);
+				assert.equal(payload.key, key, `${code} event.key`);
+				assert.equal(payload.code, code, `${code} event.code`);
+				assert.equal(payload.charCode, 0, `${code} charCode`);
+				assert.equal(payload.repeat, false);
+			}
+		});
+		assert.equal(rpc.some((entry) => entry.msg.method === 'serial.send'), false, 'keyboard path must not call serial.send');
+		assert.equal(rpc.every((entry) => entry.msg.method === 'input.key'), true);
+		await vm1.destroy();
+	} finally {
+		globalThis.Worker = originalWorker;
+	}
+});
+
+test('keyboard bridge ignores untrusted events, other targets and unmapped keys; supports legacy keyCode fallback and modifiers', async () => {
+	const { rpc, MockWorker } = makeRpcMockWorker();
+	const originalWorker = globalThis.Worker;
+	globalThis.Worker = MockWorker;
+	try {
+		const vm1 = await Forge.create({ manifest: VALID_MANIFEST, workerUrl: 'http://127.0.0.1/mock-vnext.worker.js' });
+		const canvas = makeKeyboardMockCanvas();
+		vm1.display.mount(canvas);
+		await vm1.start();
+		rpc.length = 0;
+
+		let prevented = 0;
+		canvas.dispatch('keydown', { code: 'KeyA', key: 'a', isTrusted: false, preventDefault() { prevented++; } });
+		canvas.dispatch('keydown', { code: 'KeyA', key: 'a', target: {}, preventDefault() { prevented++; } });
+		canvas.dispatch('keydown', { code: 'Tab', key: 'Tab', keyCode: 9, preventDefault() { prevented++; } });
+		canvas.dispatch('keydown', { code: 'F5', key: 'F5', keyCode: 116, preventDefault() { prevented++; } });
+		canvas.dispatch('keydown', { code: 'Numpad1', key: '1', keyCode: 97, location: 3, preventDefault() { prevented++; } });
+		assert.equal(prevented, 0, 'untrusted, wrong-target and unmapped keys must not be prevented');
+		assert.equal(keyEvents(rpc).length, 0);
+
+		// Legacy fallback: only values present in the allowlist are accepted.
+		canvas.dispatch('keydown', { code: '', key: 'a', keyCode: 65 });
+		canvas.dispatch('keydown', { code: '', key: 'Shift', keyCode: 16, location: 2 });
+		canvas.dispatch('keydown', { code: '', key: 'Shift', keyCode: 16 });
+		canvas.dispatch('keydown', { code: '', key: 'x', keyCode: 999 });
+		let sent = keyEvents(rpc);
+		assert.equal(sent.length, 2);
+		assert.equal(sent[0].keyCode, 65);
+		assert.equal(sent[0].location, 0);
+		assert.equal(sent[0].key, 'a');
+		assert.equal(sent[1].keyCode, 16);
+		assert.equal(sent[1].location, 2);
+		rpc.length = 0;
+
+		// Modifiers and repeat state come from the real trusted event.
+		canvas.dispatch('keydown', { code: 'ShiftLeft', key: 'Shift', shiftKey: true, repeat: false });
+		canvas.dispatch('keydown', { code: 'KeyV', key: 'V', shiftKey: true, repeat: true });
+		canvas.dispatch('keyup', { code: 'KeyV', key: 'V', shiftKey: true, ctrlKey: false });
+		canvas.dispatch('keyup', { code: 'ShiftLeft', key: 'Shift', shiftKey: false });
+		canvas.dispatch('keydown', { code: 'KeyX', key: 'x'.repeat(60) });
+		canvas.dispatch('keyup', { code: 'KeyX', key: 'x' });
+		// Simulate a key pressed before focus/cleanup: keyup is still forwarded.
+		canvas.dispatch('keyup', { code: 'KeyZ', key: 'z' });
+		sent = keyEvents(rpc);
+		assert.equal(sent.length, 7);
+		assert.equal(sent[0].keyCode, 16);
+		assert.equal(sent[0].shiftKey, true);
+		assert.equal(sent[1].keyCode, 86);
+		assert.equal(sent[1].shiftKey, true);
+		assert.equal(sent[1].repeat, true);
+		assert.equal(sent[1].key, 'V');
+		assert.equal(sent[2].type, 'keyup');
+		assert.equal(sent[2].repeat, false);
+		assert.equal(sent[2].shiftKey, true);
+		assert.equal(sent[3].type, 'keyup');
+		assert.equal(sent[3].shiftKey, false);
+		assert.equal(sent[4].key.length, 31, 'key is truncated to 31 characters');
+		assert.equal(Buffer.byteLength(sent[4].key, 'utf8'), 31);
+		assert.equal(sent[5].type, 'keyup');
+		assert.equal(sent[6].type, 'keyup');
+		assert.equal(sent[6].keyCode, 90);
+		assert.ok(sent.every((payload) => Number.isFinite(payload.timeStamp)), 'missing DOM timeStamp gets a finite fallback');
+		// Truncation is by UTF-8 bytes, never splitting a code point.
+		rpc.length = 0;
+		canvas.dispatch('keydown', { code: 'KeyX', key: 'ą'.repeat(20) });
+		canvas.dispatch('keyup', { code: 'KeyX', key: 'x' });
+		const multibyte = keyEvents(rpc)[0];
+		assert.equal(multibyte.key, 'ą'.repeat(15), '20 code points * 2 UTF-8 bytes is truncated to 15 code points / 30 bytes');
+		assert.equal(Buffer.byteLength(multibyte.key, 'utf8'), 30);
+		await vm1.destroy();
+	} finally {
+		globalThis.Worker = originalWorker;
+	}
+});
+
+test('keyboard bridge releases all held keys in reverse order on blur, preserves FIFO order and cleans up on unmount/stop/destroy', async () => {
+	const { rpc, MockWorker } = makeRpcMockWorker();
+	const originalWorker = globalThis.Worker;
+	globalThis.Worker = MockWorker;
+	try {
+		const vm1 = await Forge.create({ manifest: VALID_MANIFEST, workerUrl: 'http://127.0.0.1/mock-vnext.worker.js' });
+		const canvas = makeKeyboardMockCanvas();
+		vm1.display.mount(canvas);
+		await vm1.start();
+		rpc.length = 0;
+
+		// FIFO: keydown/keyup are never coalesced or reordered.
+		canvas.dispatch('keydown', { code: 'KeyV', key: 'v' });
+		canvas.dispatch('keyup', { code: 'KeyV', key: 'v' });
+		canvas.dispatch('keydown', { code: 'KeyE', key: 'e' });
+		canvas.dispatch('keyup', { code: 'KeyE', key: 'e' });
+		assert.deepEqual(keyEvents(rpc).map((p) => `${p.type}:${p.keyCode}`), ['keydown:86', 'keyup:86', 'keydown:69', 'keyup:69']);
+		assert.equal(vm1._pending.size, 0, 'fire-and-forget RPCs are resolved and removed from the pending map');
+		rpc.length = 0;
+
+		// Three held keys: blur sends synthetic keyup for every one, in reverse press order.
+		canvas.dispatch('keydown', { code: 'ShiftLeft', key: 'Shift', shiftKey: true });
+		canvas.dispatch('keydown', { code: 'ControlLeft', key: 'Control', shiftKey: true, ctrlKey: true });
+		canvas.dispatch('keydown', { code: 'KeyV', key: 'V', shiftKey: true, ctrlKey: true });
+		rpc.length = 0;
+		canvas.dispatch('blur', {});
+		let released = keyEvents(rpc);
+		assert.deepEqual(released.map((p) => `${p.type}:${p.keyCode}:${p.location}`), ['keyup:86:0', 'keyup:17:1', 'keyup:16:1']);
+		for (const payload of released) {
+			assert.equal(payload.repeat, false);
+			assert.equal(payload.ctrlKey, false);
+			assert.equal(payload.shiftKey, false);
+			assert.equal(payload.altKey, false);
+			assert.equal(payload.metaKey, false);
+		}
+		rpc.length = 0;
+		canvas.dispatch('blur', {});
+		assert.equal(keyEvents(rpc).length, 0, 'second blur sends nothing');
+
+		// Unmount releases held keys and removes DOM listeners.
+		canvas.dispatch('keydown', { code: 'KeyQ', key: 'q' });
+		rpc.length = 0;
+		vm1.display.unmount();
+		assert.deepEqual(keyEvents(rpc).map((p) => `${p.type}:${p.keyCode}`), ['keyup:81']);
+		assert.equal(canvas.listenerCount('keydown'), 0);
+		assert.equal(canvas.listenerCount('keyup'), 0);
+		assert.equal(canvas.listenerCount('blur'), 0);
+		rpc.length = 0;
+		canvas.dispatch('keydown', { code: 'KeyQ', key: 'q' });
+		assert.equal(keyEvents(rpc).length, 0, 'unmounted canvas sends nothing');
+
+		// Stop clears held keys without sending a release to the stopped guest.
+		vm1.display.mount(canvas);
+		canvas.dispatch('keydown', { code: 'KeyW', key: 'w' });
+		rpc.length = 0;
+		await vm1.stop();
+		canvas.dispatch('blur', {});
+		assert.equal(keyEvents(rpc).length, 0);
+		assert.equal(vm1._pressedKeys.size, 0);
+
+		// Destroy detaches listeners.
+		await vm1.destroy();
+		assert.equal(canvas.listenerCount('keydown'), 0);
+		assert.equal(canvas.listenerCount('keyup'), 0);
+	} finally {
+		globalThis.Worker = originalWorker;
+	}
+});
+
+test('keyboard bridge is gated by manifest display/input sdl settings', async () => {
+	const originalWorker = globalThis.Worker;
+	try {
+		const cases = [
+			{ name: 'input.keyboard none', manifest: { ...VALID_MANIFEST, input: { backend: 'sdl', keyboard: 'none', mouse: 'sdl' } }, enabled: false },
+			{ name: 'input.backend none', manifest: { ...VALID_MANIFEST, input: { backend: 'none', keyboard: 'none', mouse: 'none' } }, enabled: false },
+			{ name: 'display.backend none', manifest: { ...VALID_MANIFEST, display: { width: 1024, height: 768, depth: 32, backend: 'none' }, input: { backend: 'none', keyboard: 'none', mouse: 'none' } }, enabled: false },
+			{ name: 'default sdl input', manifest: { schema: 'forge-manifest/v1', name: 'default-sdl', firmware: 'uefi', uefi: { backend: 'u-boot', rom: '/machine/firmware/u-boot.rom' }, kernel: '/machine/firmware/shellx64-bzimage.bin', display: { width: 1024, height: 768, depth: 32, backend: 'sdl' } }, enabled: true },
+		];
+		for (const scenario of cases) {
+			const { rpc, MockWorker } = makeRpcMockWorker();
+			globalThis.Worker = MockWorker;
+			const vm1 = await Forge.create({ manifest: scenario.manifest, workerUrl: 'http://127.0.0.1/mock-vnext.worker.js' });
+			const canvas = makeKeyboardMockCanvas();
+			vm1.display.mount(canvas);
+			const startMsg = (await vm1.start(), rpc.find((entry) => entry.msg.method === 'start').msg);
+			assert.equal(startMsg.params.keyboardEnabled, scenario.enabled, scenario.name);
+			rpc.length = 0;
+			canvas.dispatch('keydown', { code: 'KeyA', key: 'a' });
+			canvas.dispatch('keyup', { code: 'KeyA', key: 'a' });
+			assert.equal(keyEvents(rpc).length, scenario.enabled ? 2 : 0, scenario.name);
+			assert.equal(canvas.listenerCount('keydown'), scenario.enabled ? 1 : 0, scenario.name);
+			if (scenario.enabled) assert.equal(canvas.tabIndex, 0, scenario.name);
+			else assert.equal(canvas.tabIndex, -1, `${scenario.name}: tabIndex untouched when keyboard disabled`);
+			await vm1.destroy();
+		}
+	} finally {
+		globalThis.Worker = originalWorker;
+	}
+});
+
+async function loadWorkerSandbox() {
+	const source = await fs.readFile(path.join(DIST, 'vnext.worker.js'), 'utf8');
+	const posted = [];
+	const nativeListeners = [];
+	const ctx = {
+		console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
+		URL, performance: { now: () => 123.5 },
+		postMessage: (message) => posted.push(message),
+		addEventListener: (type, listener, options) => {
+			nativeListeners.push({ type, listener, options, capture: typeof options === 'boolean' ? options : !!options?.capture });
+		},
+		removeEventListener: (type, listener, options) => {
+			const capture = typeof options === 'boolean' ? options : !!options?.capture;
+			const index = nativeListeners.findIndex((entry) => entry.type === type && entry.listener === listener && entry.capture === capture);
+			if (index >= 0) nativeListeners.splice(index, 1);
+		},
+		location: { href: 'http://127.0.0.1/vnext.worker.js' },
+	};
+	ctx.self = ctx;
+	ctx.globalThis = ctx;
+	vm.runInNewContext(source, ctx, { filename: 'vnext.worker.js' });
+	const rpc = async (id, method, params) => {
+		posted.length = 0;
+		await ctx.onmessage({ data: { type: 'rpc', id, method, params } });
+		const message = posted.filter((entry) => entry.type === 'rpc-result').at(-1);
+		// Worker messages originate in the vm realm; clone to this realm so
+		// assert.deepEqual compares plain objects rather than cross-realm prototypes.
+		return message ? JSON.parse(JSON.stringify(message)) : message;
+	};
+	return { source, ctx, posted, nativeListeners, rpc };
+}
+
+test('worker keyboard bridge intercepts SDL2 key listeners and dispatches synthetic events for input.key with {accepted, delivered}', async () => {
+	const { ctx, posted, nativeListeners, rpc } = await loadWorkerSandbox();
+	const start = await rpc(1, 'start', { manifest: VALID_MANIFEST, keyboardEnabled: true, hasDisplay: false });
+	assert.equal(start.ok, true);
+	assert.equal(start.result.started, true);
+
+	const observed = [];
+	const onKeyDown = function onKeyDown(event) { observed.push({ event, target: this }); event.preventDefault(); };
+	const onKeyUp = (event) => { observed.push({ event }); };
+	const onKeyPress = (event) => { observed.push({ event }); };
+	ctx.addEventListener('keydown', onKeyDown, true);
+	ctx.addEventListener('keyup', onKeyUp, true);
+	ctx.addEventListener('keypress', onKeyPress, false);
+	assert.equal(nativeListeners.some((entry) => ['keydown', 'keyup', 'keypress'].includes(entry.type)), false, 'keyboard listeners must not be natively registered in the worker');
+
+	const payload = {
+		type: 'keydown', keyCode: 86, location: 0, ctrlKey: false, shiftKey: true, altKey: false, metaKey: false,
+		repeat: false, timeStamp: 42, key: 'V', code: 'KeyV', which: 86, charCode: 0,
+	};
+	const result = await rpc(2, 'input.key', payload);
+	assert.equal(result.ok, true);
+	assert.deepEqual(result.result, { accepted: true, delivered: 1 });
+	assert.equal(observed.length, 1);
+	const synth = observed[0].event;
+	assert.equal(vm.runInNewContext('(target) => target === self', ctx)(observed[0].target), true, 'listener is called with target as this');
+	assert.equal(synth.type, 'keydown');
+	assert.equal(synth.keyCode, 86);
+	assert.equal(synth.which, 86);
+	assert.equal(synth.location, 0);
+	assert.equal(synth.shiftKey, true);
+	assert.equal(synth.ctrlKey, false);
+	assert.equal(synth.altKey, false);
+	assert.equal(synth.metaKey, false);
+	assert.equal(synth.repeat, false);
+	assert.equal(synth.timeStamp, 42);
+	assert.equal(synth.charCode, 0);
+	assert.equal(synth.key, 'V');
+	assert.equal(synth.code, 'KeyV');
+	assert.equal(synth.char, '');
+	assert.equal(synth.locale, '');
+	assert.equal(synth.defaultPrevented, true);
+	assert.equal(typeof synth.preventDefault, 'function');
+
+	const up = await rpc(3, 'input.key', { ...payload, type: 'keyup', repeat: true, key: 'ą'.repeat(20), code: 'C'.repeat(80) });
+	assert.deepEqual(up.result, { accepted: true, delivered: 1 });
+	assert.equal(observed.at(-1).event.type, 'keyup');
+	assert.equal(observed.at(-1).event.key, 'ą'.repeat(15), 'worker truncates key to 31 UTF-8 bytes');
+	assert.equal(Buffer.byteLength(observed.at(-1).event.key, 'utf8'), 30);
+	assert.equal(observed.at(-1).event.code, 'C'.repeat(31), 'worker truncates code to 31 bytes');
+	assert.equal(observed.at(-1).event.which, 86, 'which is always keyCode');
+
+	// keypress is captured but never forwarded from RPC; garbage is rejected.
+	const keypress = await rpc(4, 'input.key', { ...payload, type: 'keypress', charCode: 118 });
+	assert.deepEqual(keypress.result, { accepted: false, delivered: 0, reason: 'invalid-key' });
+	assert.deepEqual((await rpc(5, 'input.key', { type: 'keydown', keyCode: Number.NaN })).result, { accepted: false, delivered: 0, reason: 'invalid-key' });
+	assert.deepEqual((await rpc(6, 'input.key', null)).result, { accepted: false, delivered: 0, reason: 'invalid-key' });
+	// Worker re-validates keyCode against the allowlist and location range.
+	assert.deepEqual((await rpc(50, 'input.key', { type: 'keydown', keyCode: 999 })).result, { accepted: false, delivered: 0, reason: 'invalid-key' });
+	assert.deepEqual((await rpc(51, 'input.key', { type: 'keydown', keyCode: 0 })).result, { accepted: false, delivered: 0, reason: 'invalid-key' });
+	assert.deepEqual((await rpc(52, 'input.key', { type: 'keydown', keyCode: '65' })).result, { accepted: false, delivered: 0, reason: 'invalid-key' });
+	assert.deepEqual((await rpc(53, 'input.key', { type: 'keydown', keyCode: 65, location: 9 })).result, { accepted: false, delivered: 0, reason: 'invalid-key' });
+	assert.equal(observed.length, 2);
+
+	// Listener dedupe, throwing listeners and exact unsubscribe.
+	ctx.addEventListener('keydown', onKeyDown, true); // duplicate ignored
+	const onSecond = (event) => { observed.push({ event, second: true }); };
+	const onThrowing = () => { throw new Error('listener boom'); };
+	ctx.addEventListener('keydown', onSecond, true);
+	ctx.addEventListener('keydown', onThrowing, true);
+	const multi = await rpc(7, 'input.key', { ...payload, keyCode: 69, key: 'e', code: 'KeyE' });
+	assert.deepEqual(multi.result, { accepted: true, delivered: 2 }, 'duplicate ignored, throwing listener does not block others');
+	assert.equal(observed.filter((entry) => entry.second).length, 1);
+	ctx.removeEventListener('keydown', onSecond, true);
+	ctx.removeEventListener('keydown', onThrowing, true);
+	ctx.removeEventListener('keydown', onKeyDown, true);
+	assert.equal(nativeListeners.some((entry) => entry.type === 'keydown'), false, 'keyboard unsubscribe must not hit native worker listeners');
+	const none = await rpc(8, 'input.key', payload);
+	assert.deepEqual(none.result, { accepted: false, delivered: 0, reason: 'no-key-handlers' });
+
+	// Non-keyboard listener types pass straight through to the real worker target.
+	const onMessage = () => {};
+	ctx.addEventListener('message', onMessage, false);
+	assert.equal(nativeListeners.some((entry) => entry.type === 'message' && entry.listener === onMessage), true);
+	ctx.removeEventListener('message', onMessage, false);
+	assert.equal(nativeListeners.some((entry) => entry.type === 'message' && entry.listener === onMessage), false);
+
+	// Disabled manifest gate.
+	assert.equal((await rpc(9, 'start', { manifest: VALID_MANIFEST, keyboardEnabled: false, hasDisplay: false })).ok, true);
+	ctx.addEventListener('keydown', onKeyDown, true);
+	assert.deepEqual((await rpc(10, 'input.key', payload)).result, { accepted: false, delivered: 0, reason: 'keyboard-disabled' });
+
+	// Stop clears handlers and disables the gate; a fresh start has no handlers until SDL registers again.
+	assert.equal((await rpc(11, 'start', { manifest: VALID_MANIFEST, keyboardEnabled: true, hasDisplay: false })).ok, true);
+	assert.deepEqual((await rpc(12, 'input.key', payload)).result, { accepted: false, delivered: 0, reason: 'no-key-handlers' });
+	ctx.addEventListener('keydown', onKeyDown, true);
+	assert.deepEqual((await rpc(13, 'input.key', payload)).result, { accepted: true, delivered: 1 });
+	assert.equal((await rpc(14, 'stop', {})).ok, true);
+	assert.deepEqual((await rpc(15, 'input.key', payload)).result, { accepted: false, delivered: 0, reason: 'keyboard-disabled' });
+	assert.equal(posted.some((message) => message.type === 'event' && message.name === 'serial'), false, 'input.key must never emit serial events');
+});
+
+test('worker keyboard bridge patches document/canvas shim targets and never uses serial in input.key', async () => {
+	const { source, ctx, rpc } = await loadWorkerSandbox();
+	// A start without a canvas still runs the DOM shim before the async guest import.
+	const started = await rpc(1, 'start', {
+		manifest: VALID_MANIFEST, keyboardEnabled: true, hasDisplay: false,
+		engineConfig: { display: { width: 1024, height: 768, backend: 'sdl' }, memory: 128 * 1024 * 1024 },
+		sdkBase: 'http://127.0.0.1/',
+	});
+	assert.equal(started.ok, true);
+	assert.equal(vm.runInNewContext('!!document && window === self && window === globalThis', ctx), true, 'worker DOM shim exposes document and window===self');
+
+	const docEvents = [];
+	const onDocKey = (event) => { docEvents.push(event); };
+	ctx.document.addEventListener('keydown', onDocKey, false);
+	ctx.document.addEventListener('resize', () => { throw new Error('non-keyboard shim listeners must stay no-op'); });
+	const result = await rpc(2, 'input.key', { type: 'keydown', keyCode: 65, location: 0, key: 'a', code: 'KeyA', which: 65, charCode: 0 });
+	assert.deepEqual(result.result, { accepted: true, delivered: 1 });
+	assert.equal(docEvents.length, 1);
+	assert.equal(docEvents[0].keyCode, 65);
+	ctx.document.removeEventListener('keydown', onDocKey, false);
+	assert.deepEqual((await rpc(3, 'input.key', { type: 'keyup', keyCode: 65, location: 0, key: 'a', code: 'KeyA', which: 65 })).result, { accepted: false, delivered: 0, reason: 'no-key-handlers' });
+
+	// Static guard: the input.key case must not call serial or keyboard_send_* helpers.
+	const inputCase = source.slice(source.indexOf("case 'input.key'"), source.indexOf("case 'serial.send'"));
+	assert.ok(inputCase.length > 0);
+	assert.doesNotMatch(inputCase, /sendText|keyboard_send_text|keyboard_send_scancodes|_enqueueSerialInput|serial\.send|postEvent\('serial'/);
+	const decorate = source.slice(source.indexOf('function decorateGuestCanvas'), source.indexOf('async function bootGuest'));
+	assert.match(decorate, /attachKeyboardAwareShimTarget\(offscreen\)/);
+	assert.doesNotMatch(decorate, /offscreen\.addEventListener = \(\) => \{\}/);
+});
