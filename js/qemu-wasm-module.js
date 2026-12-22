@@ -55,6 +55,8 @@ export default class QemuMachine {
 		this._listeners = new Map();
 		this._running = false;
 		this._pty = null;
+		this._readableHandlers = null;
+		this._signalHandlers = null;
 		this._initPromise = null;
 		// Forge Inspector additive state. None of this calls into WASM from the
 		// render loop or QEMU's pthread; native memory is read only on demand
@@ -330,7 +332,13 @@ export default class QemuMachine {
 	// keyboard_send_scancodes() fill that queue, so host input reaches the
 	// guest through the same stdin path QEMU already uses for -serial stdio.
 	// The readable getter stays false while the queue is empty, so poll() does
-	// not spin. Complexity: O(1) per enqueue, O(k) per read of k bytes.
+	// not spin. onSignal lets the worker wake an idle QEMU poll without
+	// enqueueing any byte on COM1: the Emscripten PTY shim aborts poll with a
+	// signal (vendor returns +/-27; this build has no ERRNO_CODES table, so the
+	// numeric value is treated as a wake signal, not relied on as EINTR), so
+	// QEMU's main loop runs timers/SDL refresh and the guest console drains the
+	// already-delivered PS/2 scancodes. Complexity: O(1) per
+	// enqueue, O(k) per read of k bytes, O(h) per signal.
 	_makePty() {
 		const termios = {
 			iflag: 0,
@@ -339,9 +347,9 @@ export default class QemuMachine {
 			lflag: 0,
 			cc: new Array(32).fill(0),
 		};
-		const noHandler = () => ({ dispose() {} });
 		const input = [];
 		const readableHandlers = new Set();
+		const signalHandlers = new Set();
 		const pty = {
 			get readable() { return input.length > 0; },
 			writable: true,
@@ -367,12 +375,41 @@ export default class QemuMachine {
 				readableHandlers.add(handler);
 				return { dispose: () => readableHandlers.delete(handler) };
 			},
-			onSignal: noHandler,
+			onSignal: (handler) => {
+				// Vendor glue installs a permanent forwarder `signalName => _raise(...)`
+				// (qemu-system-x86_64.js:288-291, arity 1). The PTY poll waiters are
+				// transient argument-less closures `() => resolve(1)` (vendor:5577).
+				// Only those waiters may be woken by _wakePtyWait(); invoking the
+				// forwarder without a signal name would call raise(0). Keep the
+				// permanent registration as a no-op so the vendor contract is intact.
+				if (typeof handler !== 'function' || handler.length > 0) return { dispose() {} };
+				signalHandlers.add(handler);
+				return { dispose: () => signalHandlers.delete(handler) };
+			},
 		};
 		this._pty = pty;
 		this._input = input;
 		this._readableHandlers = readableHandlers;
+		this._signalHandlers = signalHandlers;
 		return pty;
+	}
+
+	// Signal any pending PTY wait only to real waiters (onSignal handlers that
+	// take no signal argument). This is an edge-triggered, byte-free wake: it
+	// returns the number of waiters notified so the caller can retry if QEMU had
+	// not registered its handler yet. Never touches the serial input queue.
+	// Complexity: O(h) waiters.
+	_wakePtyWait() {
+		const handlers = this._signalHandlers;
+		if (!handlers || handlers.size === 0) return 0;
+		let woken = 0;
+		for (const handler of [...handlers]) {
+			try {
+				handler();
+				woken++;
+			} catch (_e) { /* keep other waiters alive */ }
+		}
+		return woken;
 	}
 
 	// Queue raw serial bytes for the guest and wake QEMU's pending stdin read.
@@ -716,6 +753,7 @@ export default class QemuMachine {
 		this._pty = null;
 		this._input = null;
 		this._readableHandlers = null;
+		this._signalHandlers = null;
 		this._scancodeShift = false;
 		this._nativeDescriptor = null;
 		this._nativeHookFlag = false;

@@ -34,10 +34,26 @@ const KEYBOARD_ALLOWED_KEYCODES = new Set([
 	...Array.from({ length: 10 }, (_, i) => 48 + i),
 	13, 8, 37, 38, 39, 40, 16, 17, 18, 32,
 ]);
+// QEMU's Emscripten PTY shim parks the main loop in poll() while stdin is idle.
+// A PS/2 scancode delivered through SDL2 therefore waits until that poll wakes
+// so the loop runs its timers/SDL refresh and the guest console drains i8042.
+// The wake is a deferred, zero-byte PTY signal through the internal
+// forge.vnext.guestWake symbol (never COM1/PTY input bytes, never serial.send).
+// SDL2 -> i8042 scancodes travel through an async proxy to the QEMU pthread,
+// so a wake can arrive before the scancode is enqueued. A continuous coalesced
+// wake rhythm (~80-100 ms) keeps waking the idle PTY poll long enough for
+// delayed scancodes to be drained by the guest console. The rhythm pulses while
+// the VM runs, keyboard is enabled, and the last key event is inside the ~3 s
+// tail; each keydown/keyup refreshes the timer.
+const PS2_POLL_WAKE_INTERVAL_MS = 90;
+const PS2_POLL_WAKE_TAIL_MS = 3000;
 const keyboardListeners = [];
 const keyboardAwareTargets = new WeakSet();
 let keyboardBridgeInstalled = false;
 let keyboardEnabled = false;
+let ps2WakeTimer = null;
+let ps2WakeRunning = false;
+let ps2LastKeyTime = 0;
 let nativeSelfAdd = null;
 let nativeSelfRemove = null;
 
@@ -148,12 +164,46 @@ function dispatchKeyboardEvent(event) {
 	}
 	return delivered;
 }
-function isKeyboardEnabledForManifest(manifest) {
-	return manifest?.display?.backend === 'sdl'
-		&& manifest?.input?.backend === 'sdl'
-		&& (manifest?.input?.keyboard ?? 'sdl') !== 'none';
-}
 function clearKeyboardListeners() { keyboardListeners.length = 0; }
+// Continuous coalesced wake rhythm: wakes QEMU's idle PTY poll at ~80-100 ms
+// while VM is running and keyboard is enabled, refreshed on every keydown AND
+// keyup, with a ~3 s tail after the last keyboard event to drain stragglers.
+// Never blocks, never synchronous, never sends COM1/PTY bytes.
+function pulsePs2PollWake() {
+	if (!vm || !keyboardEnabled || !running) {
+		ps2WakeRunning = false;
+		ps2WakeTimer = null;
+		return;
+	}
+	try {
+		const wake = vm[Symbol.for('forge.vnext.guestWake')];
+		if (typeof wake === 'function') Number(wake()) || 0;
+	} catch (_e) { /* keep the rhythm alive */ }
+	const now = Date.now();
+	const inTail = ps2LastKeyTime > 0 && (now - ps2LastKeyTime) < PS2_POLL_WAKE_TAIL_MS;
+	if (keyboardEnabled && running && vm && inTail) {
+		ps2WakeTimer = setTimeout(pulsePs2PollWake, PS2_POLL_WAKE_INTERVAL_MS);
+	} else {
+		ps2WakeRunning = false;
+		ps2WakeTimer = null;
+	}
+}
+function startPs2PollWake() {
+	if (!vm || !keyboardEnabled || !running || ps2WakeRunning) return;
+	ps2WakeRunning = true;
+	ps2WakeTimer = setTimeout(pulsePs2PollWake, PS2_POLL_WAKE_INTERVAL_MS);
+}
+function refreshPs2PollWake() {
+	ps2LastKeyTime = Date.now();
+	if (!vm || !keyboardEnabled || !running) return;
+	if (!ps2WakeRunning) startPs2PollWake();
+}
+function clearPs2PollWake() {
+	clearTimeout(ps2WakeTimer);
+	ps2WakeTimer = null;
+	ps2WakeRunning = false;
+	ps2LastKeyTime = 0;
+}
 
 function postEvent(name, message = '', code = 0) {
 	self.postMessage({ type: 'event', seq: ++seq, name, message, code });
@@ -173,7 +223,7 @@ function drawStubFrame() {
 	ctx.fillRect(0, 0, w, h);
 	ctx.fillStyle = '#64748b';
 	ctx.font = '16px system-ui, monospace';
-	ctx.fillText('EOS Forge vNext - awaiting guest display', 24, 40);
+	ctx.fillText('EOS Forge vNext - awaiting guest display (stub)', 24, 40);
 }
 
 function markGuestDisplayReady() {
@@ -395,9 +445,8 @@ self.onmessage = async (ev) => {
 			case 'start': {
 				booted = true;
 				running = true;
-				keyboardEnabled = typeof params?.keyboardEnabled === 'boolean'
-					? params.keyboardEnabled
-					: isKeyboardEnabledForManifest(params?.manifest);
+				// Main thread (isKeyboardInputEnabled) is the single source of truth.
+				keyboardEnabled = params?.keyboardEnabled === true;
 				clearKeyboardListeners();
 				postEvent('boot', 'vnext worker started');
 				const canvasAttached = attachCanvas(params?.canvas);
@@ -423,12 +472,13 @@ self.onmessage = async (ev) => {
 				return ok({ stubActive: false });
 			}
 			case 'display.stats': return ok({ stubActive, frame: frameStats, canvas: canvas ? { width: canvas.width, height: canvas.height } : null });
-			case 'pause': running = false; try { await vm?.pause(); } catch (_) {} postEvent('state', 'paused'); return ok({ paused: true });
-			case 'resume': running = true; try { await vm?.resume(); } catch (_) {} postEvent('state', 'running'); return ok({ resumed: true });
+			case 'pause': running = false; clearPs2PollWake(); try { await vm?.pause(); } catch (_) {} postEvent('state', 'paused'); return ok({ paused: true });
+			case 'resume': running = true; refreshPs2PollWake(); try { await vm?.resume(); } catch (_) {} postEvent('state', 'running'); return ok({ resumed: true });
 			case 'stop': {
 				running = false;
 				keyboardEnabled = false;
 				clearKeyboardListeners();
+				clearPs2PollWake();
 				try { await vm?.stop(); } catch (_) {}
 				vm = null; bootPromise = null;
 				releaseCanvas();
@@ -439,6 +489,7 @@ self.onmessage = async (ev) => {
 				running = false; booted = false;
 				keyboardEnabled = false;
 				clearKeyboardListeners();
+				clearPs2PollWake();
 				try { await vm?.destroy(); } catch (_) {}
 				vm = null; bootPromise = null;
 				releaseCanvas();
@@ -462,6 +513,7 @@ self.onmessage = async (ev) => {
 					return ok({ accepted: false, delivered: 0, reason: 'no-key-handlers' });
 				}
 				const delivered = dispatchKeyboardEvent(buildSyntheticEvent(key));
+				if (delivered > 0) refreshPs2PollWake();
 				return ok({ accepted: true, delivered, ...(delivered === 0 ? { reason: 'listener-error' } : {}) });
 			}
 			case 'serial.send': {

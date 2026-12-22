@@ -446,6 +446,23 @@ export const eos = {
 		// Internal Forge Inspector bridge (non-enumerable symbol). Diagnostics
 		// only reads metadata/counters and subscribes to emulator replacement;
 		// it never drives the virtual machine through this object.
+		// Internal worker wake hook (non-enumerable symbol, not public API).
+		// The vNext worker uses it to signal QEMU's idle PTY poll without
+		// queueing any byte on COM1. Inspector's bridge above stays read-only.
+		try {
+			Object.defineProperty(vm, Symbol.for('forge.vnext.guestWake'), {
+				value: () => {
+					try {
+						const emu = state.emu;
+						if (!emu || typeof emu._wakePtyWait !== 'function') return 0;
+						return emu._wakePtyWait();
+					} catch (_) { return 0; }
+				},
+				enumerable: false,
+				configurable: false,
+				writable: false,
+			});
+		} catch (_) { /* symbols unavailable: keyboard wake retries are no-ops */ }
 		try {
 			Object.defineProperty(vm, Symbol.for('forge.inspector.bridge'), {
 				value: Object.freeze({

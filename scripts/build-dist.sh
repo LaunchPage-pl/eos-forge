@@ -51,6 +51,8 @@ HAVE_QEMU=1
 if [[ -f "$QEMU_VENDOR/qemu-system-x86_64.wasm" && -f "$QEMU_VENDOR/qemu-system-x86_64.js" ]]; then
 	cp "$QEMU_VENDOR/qemu-system-x86_64.wasm" "$MACHINE/qemu.wasm"
 	cp "$QEMU_VENDOR/qemu-system-x86_64.js" "$MACHINE/qemu.js"
+	# Use a relative path: Windows Node resolves /mnt/c/... to C:\mnt\c\...
+	"$NODE_BIN" scripts/patch-qemu-mailbox.mjs "dist/machine/qemu.js"
 	if [[ -f "$QEMU_VENDOR/qemu-system-x86_64.worker.js" ]]; then
 		cp "$QEMU_VENDOR/qemu-system-x86_64.worker.js" "$MACHINE/qemu.worker.js"
 	else

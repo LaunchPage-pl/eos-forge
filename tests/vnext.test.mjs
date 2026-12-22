@@ -352,6 +352,9 @@ test('keyboard bridge maps every allowlisted key to input.key RPC (never serial)
 		});
 		assert.equal(rpc.some((entry) => entry.msg.method === 'serial.send'), false, 'keyboard path must not call serial.send');
 		assert.equal(rpc.every((entry) => entry.msg.method === 'input.key'), true);
+		rpc.length = 0;
+		canvas.dispatch('keydown', { code: 'KeyA', key: 'a', location: 3 });
+		assert.equal(keyEvents(rpc)[0].location, 0, 'allowlisted non-modifier keys keep their canonical location 0');
 		await vm1.destroy();
 	} finally {
 		globalThis.Worker = originalWorker;
@@ -502,6 +505,50 @@ test('keyboard bridge releases all held keys in reverse order on blur, preserves
 	}
 });
 
+test('keyboard bridge releases held keys on pause and ignores key events until resume', async () => {
+	const { rpc, MockWorker } = makeRpcMockWorker();
+	const originalWorker = globalThis.Worker;
+	globalThis.Worker = MockWorker;
+	try {
+		const vm1 = await Forge.create({ manifest: VALID_MANIFEST, workerUrl: 'http://127.0.0.1/mock-vnext.worker.js' });
+		const canvas = makeKeyboardMockCanvas();
+		vm1.display.mount(canvas);
+		await vm1.start();
+		canvas.dispatch('keydown', { code: 'ShiftLeft', key: 'Shift', shiftKey: true });
+		assert.equal(vm1._pressedKeys.size, 1);
+		rpc.length = 0;
+
+		// pause() flushes held keys while the VM is still running, so the guest
+		// does not keep Shift pressed across the pause.
+		await vm1.pause();
+		assert.equal(vm1.state(), 'paused');
+		const released = keyEvents(rpc);
+		assert.deepEqual(released.map((p) => `${p.type}:${p.keyCode}:${p.location}`), ['keyup:16:1']);
+		assert.equal(released[0].shiftKey, false);
+		assert.equal(vm1._pressedKeys.size, 0, 'held-key map is empty after pause');
+
+		// keyup/keydown while paused are ignored (map stays empty), including the
+		// real keyup for the key that pause already released.
+		rpc.length = 0;
+		canvas.dispatch('keyup', { code: 'ShiftLeft', key: 'Shift' });
+		canvas.dispatch('keydown', { code: 'KeyA', key: 'A', shiftKey: true });
+		assert.equal(keyEvents(rpc).length, 0, 'paused VM sends no input.key RPCs');
+		assert.equal(vm1._pressedKeys.size, 0);
+
+		await vm1.resume();
+		assert.equal(vm1.state(), 'running');
+		rpc.length = 0;
+		canvas.dispatch('keydown', { code: 'KeyA', key: 'a' });
+		canvas.dispatch('keyup', { code: 'KeyA', key: 'a' });
+		const after = keyEvents(rpc);
+		assert.deepEqual(after.map((p) => `${p.type}:${p.keyCode}`), ['keydown:65', 'keyup:65']);
+		assert.equal(after[0].shiftKey, false, 'Shift is not left held after resume');
+		await vm1.destroy();
+	} finally {
+		globalThis.Worker = originalWorker;
+	}
+});
+
 test('keyboard bridge is gated by manifest display/input sdl settings', async () => {
 	const originalWorker = globalThis.Worker;
 	try {
@@ -533,8 +580,9 @@ test('keyboard bridge is gated by manifest display/input sdl settings', async ()
 	}
 });
 
-async function loadWorkerSandbox() {
-	const source = await fs.readFile(path.join(DIST, 'vnext.worker.js'), 'utf8');
+async function loadWorkerSandbox(withVmHook = false) {
+	const source = await fs.readFile(path.join(DIST, 'vnext.worker.js'), 'utf8')
+		+ (withVmHook ? '\n;globalThis.__setTestVm = (guest) => { vm = guest; stubActive = false; };' : '');
 	const posted = [];
 	const nativeListeners = [];
 	const ctx = {
@@ -688,11 +736,122 @@ test('worker keyboard bridge patches document/canvas shim targets and never uses
 	ctx.document.removeEventListener('keydown', onDocKey, false);
 	assert.deepEqual((await rpc(3, 'input.key', { type: 'keyup', keyCode: 65, location: 0, key: 'a', code: 'KeyA', which: 65 })).result, { accepted: false, delivered: 0, reason: 'no-key-handlers' });
 
-	// Static guard: the input.key case must not call serial or keyboard_send_* helpers.
+	// Static guard: input.key must never bridge key characters to serial; it may
+	// only schedule the deferred coalesced poll-wake helper.
 	const inputCase = source.slice(source.indexOf("case 'input.key'"), source.indexOf("case 'serial.send'"));
 	assert.ok(inputCase.length > 0);
+	assert.match(inputCase, /refreshPs2PollWake\(\)/);
 	assert.doesNotMatch(inputCase, /sendText|keyboard_send_text|keyboard_send_scancodes|_enqueueSerialInput|serial\.send|postEvent\('serial'/);
+	const wake = source.slice(source.indexOf('function pulsePs2PollWake'), source.indexOf('function postEvent'));
+	assert.match(wake, /setTimeout\(/, 'poll wake must be deferred, never synchronous');
+	assert.match(wake, /Symbol\.for\('forge\.vnext\.guestWake'\)/, 'wake uses the internal zero-byte guest wake symbol');
+	assert.match(wake, /PS2_POLL_WAKE_INTERVAL_MS/, 'continuous coalesced wake rhythm at ~80-100 ms');
+	assert.match(wake, /PS2_POLL_WAKE_TAIL_MS/, '3 s tail after last keyboard event drains SDL stragglers');
+	assert.doesNotMatch(wake, /keyboard_send_text|keyboard_send_scancodes|serial\.send|sendText|PS2_POLL_WAKE_BYTE|\\u0000|\\x00/, 'no COM1 bytes or NUL wake bytes');
+	assert.doesNotMatch(source, /PS2_POLL_WAKE_BYTE/, 'no NUL/COM1 poll wake bytes remain');
 	const decorate = source.slice(source.indexOf('function decorateGuestCanvas'), source.indexOf('async function bootGuest'));
 	assert.match(decorate, /attachKeyboardAwareShimTarget\(offscreen\)/);
 	assert.doesNotMatch(decorate, /offscreen\.addEventListener = \(\) => \{\}/);
+});
+
+test('PS/2 input.key starts coalesced continuous wake rhythm (~80-100 ms) with 3 s tail, never writes COM1', async () => {
+	const { ctx, rpc } = await loadWorkerSandbox(true);
+	assert.equal((await rpc(1, 'start', { manifest: VALID_MANIFEST, keyboardEnabled: true, hasDisplay: false })).ok, true);
+	const sent = [];
+	const wakes = [];
+	let woken = 0;
+	ctx.__setTestVm({
+		sendText: (text) => sent.push(text),
+		[Symbol.for('forge.vnext.guestWake')]: () => { wakes.push(Date.now()); return woken; },
+	});
+	const key = (keyCode, type = 'keydown') => ({
+		type, keyCode, location: 0, key: 'v', code: 'KeyV', which: keyCode, charCode: 0,
+	});
+
+	// Register keyboard listeners so SDL2 has handlers to dispatch to.
+	const onKeyDown = () => {};
+	const onKeyUp = () => {};
+	ctx.addEventListener('keydown', onKeyDown, true);
+	ctx.addEventListener('keyup', onKeyUp, true);
+
+	// Wake must be deferred, never synchronous inside the RPC.
+	assert.deepEqual((await rpc(2, 'input.key', key(86))).result, { accepted: true, delivered: 1 });
+	assert.deepEqual(wakes, [], 'wake is deferred, never synchronous inside the RPC');
+
+	// First wake should fire after ~90 ms interval.
+	await new Promise((resolve) => setTimeout(resolve, 130));
+	assert.ok(wakes.length >= 1, 'first wake fires after coalesced interval');
+
+	// Keyup also refreshes the rhythm.
+	assert.deepEqual((await rpc(3, 'input.key', key(69, 'keyup'))).result, { accepted: true, delivered: 1 });
+	await new Promise((resolve) => setTimeout(resolve, 130));
+	const midWakes = wakes.length;
+	assert.ok(midWakes >= 2, 'keydown and keyup both refresh the continuous rhythm');
+
+	// Rhythm continues while in tail of last key event.
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.ok(wakes.length > midWakes, 'continuous rhythm keeps pulsing while in tail');
+
+	// Zero bytes on COM1 in the PS/2 path.
+	assert.deepEqual(sent, [], 'zero bytes on COM1 in the PS/2 path');
+
+	// Stop clears the timer.
+	assert.equal((await rpc(4, 'stop', {})).ok, true);
+	const wakesAfterStop = wakes.length;
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.equal(wakes.length, wakesAfterStop, 'stop clears scheduled poll wake');
+	assert.deepEqual(sent, [], 'never sends bytes on COM1');
+
+	// After stop, input.key with keyboard disabled should not schedule wake.
+	assert.equal((await rpc(5, 'start', { manifest: VALID_MANIFEST, keyboardEnabled: false, hasDisplay: false })).ok, true);
+	const wakesBeforeDisabled = wakes.length;
+	assert.deepEqual((await rpc(6, 'input.key', key(86))).result, { accepted: false, delivered: 0, reason: 'keyboard-disabled' });
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.equal(wakes.length, wakesBeforeDisabled, 'keyboard-disabled does not schedule wake');
+});
+
+test('PTY onSignal wakes idle waiters without bytes and guestWake symbol stays internal', async () => {
+	const { default: QemuMachine } = await import(pathToFileURL(path.join(DIST, 'machine', 'qemu-wasm-module.js')).href);
+	const machine = new QemuMachine();
+	const pty = machine._makePty();
+	const calls = [];
+	const first = pty.onSignal(() => calls.push('first'));
+	const second = pty.onSignal(() => calls.push('second'));
+	assert.equal(machine._wakePtyWait(), 2);
+	assert.deepEqual(calls, ['first', 'second']);
+	first.dispose();
+	assert.equal(machine._wakePtyWait(), 1);
+	assert.deepEqual(calls, ['first', 'second', 'second']);
+	second.dispose();
+	assert.equal(machine._wakePtyWait(), 0);
+	assert.equal(pty.readable, false, 'wake must not enqueue COM1/PTY input bytes');
+
+	const eosSource = await fs.readFile(path.join(ROOT, 'js', 'eos.js'), 'utf8');
+	const start = eosSource.indexOf("Symbol.for('forge.vnext.guestWake')");
+	assert.ok(start > 0, 'eos.js defines the internal guest wake symbol');
+	const wakeBlock = eosSource.slice(start, eosSource.indexOf("Symbol.for('forge.inspector.bridge')", start));
+	assert.match(wakeBlock, /enumerable:\s*false/, 'wake hook must not become a public VM property');
+	assert.match(wakeBlock, /_wakePtyWait/);
+	assert.doesNotMatch(wakeBlock, /sendText|keyboard_send_|serial/i, 'wake hook never touches COM1');
+});
+
+test('PTY wake invokes only waiter handlers, never the permanent signal forwarder (B8)', async () => {
+	const { default: QemuMachine } = await import(pathToFileURL(path.join(DIST, 'machine', 'qemu-wasm-module.js')).href);
+	const machine = new QemuMachine();
+	const pty = machine._makePty();
+	const calls = [];
+	// Vendor glue registers `signalName => _raise(...)` (arity 1); Emscripten
+	// PTY waiters are argument-less closures (vendor qemu-system-x86_64.js:5577).
+	const permanent = pty.onSignal((signalName) => calls.push(['raise', signalName]));
+	const waiter = pty.onSignal(() => calls.push(['wake']));
+	assert.deepEqual(calls, []);
+	assert.equal(machine._signalHandlers.size, 1, 'only the waiter is stored for wake');
+	assert.equal(machine._wakePtyWait(), 1, 'woken counts real waiters, not the forwarder');
+	assert.deepEqual(calls, [['wake']], 'the signal forwarder is never invoked');
+	waiter.dispose();
+	permanent.dispose();
+	assert.equal(machine._signalHandlers.size, 0);
+	assert.equal(machine._wakePtyWait(), 0, 'no false-positive wake acknowledgement without waiters');
+	assert.deepEqual(calls, [['wake']]);
+	assert.equal(pty.readable, false, 'wake must not enqueue COM1/PTY input bytes');
 });

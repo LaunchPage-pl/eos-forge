@@ -281,13 +281,7 @@ function keyboardNow() {
 function resolveKeyboardMapping(event) {
 	const code = typeof event.code === 'string' ? event.code : '';
 	const direct = KEYBOARD_ALLOWLIST.get(code);
-	if (direct) {
-		let location = direct[1];
-		// Left/right modifiers keep the location implied by their code; other
-		// allowed keys accept an explicit DOM location (0..3) when present.
-		if (location === 0 && (event.location === 1 || event.location === 2 || event.location === 3)) location = event.location;
-		return [direct[0], location];
-	}
+	if (direct) return direct;
 	const legacy = Number(event.keyCode);
 	if (!Number.isFinite(legacy)) return null;
 	if (KEYBOARD_MODIFIER_KEYCODES.has(legacy)) {
@@ -641,7 +635,7 @@ class ForgeVM {
 		}
 		return this;
 	}
-	async pause() { this._ensureWorker(); await this._rpc('pause'); this._state = 'paused'; this.emit('state', 'paused'); return this; }
+	async pause() { this._ensureWorker(); this._releaseAllKeys(); await this._rpc('pause'); this._state = 'paused'; this.emit('state', 'paused'); return this; }
 	async resume() { this._ensureWorker(); await this._rpc('resume'); this._state = 'running'; this.emit('state', 'running'); return this; }
 	async stop() { this._pressedKeys.clear(); if (!this._worker) { this._state = 'stopped'; return this; } await this._rpc('stop'); this._state = 'stopped'; this.emit('state', 'stopped'); return this; }
 	async reset() { throw new ForgeUnsupportedError('vm.reset', 'runtime reset is not implemented for vnext worker backend yet', 'FORGE_RESET_UNSUPPORTED'); }
