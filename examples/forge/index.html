@@ -30,7 +30,7 @@
 	<h1>EFI Shell on a real canvas (vNext)</h1>
 	<p class="tagline">manifest &rarr; Web Worker &rarr; OffscreenCanvas + serial event stream.</p>
 	<p class="note">
-		Public SDK contract: <code>Forge.create({ manifest })</code> (URL or object), default runtime <code>vnext</code>, no legacy system or engine options.
+		Public SDK contract: <code>import Forge from '/forge.js'</code> &rarr; loads <code>vnext.js</code> (Web Worker manager); <code>Forge.create({ manifest })</code> (URL or object), default runtime <code>vnext</code>, no legacy system or engine options.
 		QA hooks: <code>?headless=1</code> (no canvas &rarr; "no display found" warning), <code>?badruntime=1</code> (unsupported runtime &rarr; clear error), <code>?autostart=1</code>.
 	</p>
 
@@ -49,7 +49,7 @@
 	<pre id="serial">Events will appear here</pre>
 
 	<script type="module">
-		import Forge from '/vnext.js';
+		import Forge from '/forge.js';
 
 		const byId = (id) => document.getElementById(id);
 		const canvas = byId('screen');

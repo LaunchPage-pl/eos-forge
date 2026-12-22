@@ -41,8 +41,13 @@ const VALID_MANIFEST = {
 };
 
 let Forge;
-test('/vnext.js exposes the vnext public contract', async () => {
-	const mod = await import(pathToFileURL(path.join(DIST, 'vnext.js')).href);
+test('/forge.js loads vnext.js as the Web Worker manager and exposes the vnext contract', async () => {
+	const source = await fs.readFile(path.join(DIST, 'forge.js'), 'utf8');
+	assert.match(source, /from '\.\/vnext\.js'/, 'forge.js must load vnext.js');
+	const workerLib = await fs.readFile(path.join(DIST, 'vnext.js'), 'utf8');
+	assert.match(workerLib, /Web Worker management library/);
+
+	const mod = await import(pathToFileURL(path.join(DIST, 'forge.js')).href);
 	Forge = mod.default;
 	assert.equal(typeof Forge.create, 'function');
 	assert.equal(typeof Forge.validateManifest, 'function');
@@ -53,15 +58,17 @@ test('/vnext.js exposes the vnext public contract', async () => {
 	assert.equal(Forge.validateSystem, undefined, 'Q3: legacy validateSystem removed');
 	assert.equal(typeof Forge.errors.ForgeManifestError, 'function');
 	assert.equal(typeof Forge.errors.ForgeWorkerError, 'function');
-	assert.equal(globalThis.ForgeVNext, undefined);
+	assert.equal(typeof globalThis.ForgeVNext.create, 'function');
+	assert.equal(globalThis.Forge, Forge);
 });
 
-test('/vnext.global.js is a valid classic script exposing ForgeVNext', async () => {
-	const code = await fs.readFile(path.join(DIST, 'vnext.global.js'), 'utf8');
+test('/forge.global.js is a valid classic script with bundled vnext worker manager', async () => {
+	const code = await fs.readFile(path.join(DIST, 'forge.global.js'), 'utf8');
 	const sandbox = { console, setTimeout, clearTimeout, queueMicrotask, fetch, URL, TextDecoder, AbortController };
 	sandbox.globalThis = sandbox;
 	sandbox.window = sandbox;
-	vm.runInNewContext(code, sandbox, { filename: 'vnext.global.js' });
+	vm.runInNewContext(code, sandbox, { filename: 'forge.global.js' });
+	assert.equal(typeof sandbox.Forge.create, 'function');
 	assert.equal(typeof sandbox.ForgeVNext.create, 'function');
 });
 
@@ -227,6 +234,6 @@ test('vnext worker source renders a transferred OffscreenCanvas on the worker', 
 	const source = await fs.readFile(path.join(DIST, 'vnext.worker.js'), 'utf8');
 	assert.match(source, /attachCanvas/);
 	assert.match(source, /getContext\('2d'\)/);
-	assert.match(source, /setInterval\(drawFrame/);
+	assert.match(source, /display\.guest-ready/);
 	assert.match(source, /case 'serial\.send'/);
 });

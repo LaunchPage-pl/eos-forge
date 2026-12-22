@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
-import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import QemuMachine from '../js/qemu-wasm-module.js';
 import { capturedConfig } from './fixtures/capturing-qemu-module.mjs';
@@ -34,8 +33,8 @@ async function serve(dir) {
 }
 
 let Forge;
-test('canonical /forge.js is an ES module with a default export and global', async () => {
-	const mod = await import(pathToFileURL(path.join(DIST, 'forge.js')).href);
+test('legacy 1.x bundle is an ES module with a default export and global (regression only)', async () => {
+	const mod = await import(pathToFileURL(path.join(DIST, 'forge.legacy.js')).href);
 	Forge = mod.default;
 	assert.equal(typeof Forge.create, 'function');
 	assert.equal(typeof Forge.validateSystem, 'function');
@@ -43,17 +42,8 @@ test('canonical /forge.js is an ES module with a default export and global', asy
 	assert.equal(Forge.version, '1.0.0');
 	assert.equal(globalThis.Forge, Forge);
 
-	const alias = await import(pathToFileURL(path.join(DIST, 'forge.js')).href);
+	const alias = await import(pathToFileURL(path.join(DIST, 'forge.legacy.js')).href);
 	assert.equal(alias.default.create, Forge.create);
-});
-
-test('generated classic script defines window.Forge', async () => {
-	const code = await fs.readFile(path.join(DIST, 'forge.global.js'), 'utf8');
-	const sandbox = { console, setTimeout, clearTimeout, fetch, URL, TextEncoder, TextDecoder, AbortController };
-	sandbox.globalThis = sandbox;
-	sandbox.window = sandbox;
-	vm.runInNewContext(code, sandbox, { filename: 'forge.global.js' });
-	assert.equal(typeof sandbox.Forge.create, 'function');
 });
 
 test('shared schema accepts valid system and rejects unknown keys', async () => {
@@ -144,7 +134,7 @@ test('Forge.create rejects template systems with a clear error', async () => {
 	const srv = await serve(dir);
 	try {
 		await assert.rejects(
-			Forge.create({ system: `${srv.url}/windows.json`, baseUrl: pathToFileURL(path.join(DIST, 'forge.js')).href }),
+			Forge.create({ system: `${srv.url}/windows.json`, baseUrl: pathToFileURL(path.join(DIST, 'forge.legacy.js')).href }),
 			/template/
 		);
 	} finally {
@@ -185,7 +175,7 @@ test('Forge.create loads a system and drives a mock engine through its lifecycle
 		const events = [];
 		const vm = await Forge.create({
 			system: `${srv.url}/linux.json`,
-			baseUrl: pathToFileURL(path.join(DIST, 'forge.js')).href,
+			baseUrl: pathToFileURL(path.join(DIST, 'forge.legacy.js')).href,
 			engineFactory: async (system) => {
 				assert.equal(system.name, 'linux-test');
 				return raw;
@@ -220,7 +210,7 @@ test('Forge.create rejects oversized remote config', async () => {
 	const srv = await serve(dir);
 	try {
 		await assert.rejects(
-			Forge.create({ system: `${srv.url}/big.json`, baseUrl: pathToFileURL(path.join(DIST, 'forge.js')).href }),
+			Forge.create({ system: `${srv.url}/big.json`, baseUrl: pathToFileURL(path.join(DIST, 'forge.legacy.js')).href }),
 			/too large/
 		);
 	} finally {
@@ -231,8 +221,8 @@ test('Forge.create rejects oversized remote config', async () => {
 
 test('static distribution has required public URLs', async () => {
 	for (const file of [
-		'forge.js', 'forge.global.js', 'forge.esm.js',
-		'vnext.js', 'vnext.global.js', 'vnext.worker.js',
+		'forge.js', 'forge.global.js', 'forge.esm.js', 'forge.legacy.js',
+		'vnext.js', 'vnext.worker.js',
 		'systems/manifest.schema.json', 'systems/efi-shell-canvas-vga.vnext.json',
 		'machine/eos.wasm', 'machine/eos.js', 'machine/eos-host.js',
 		'machine/qemu.wasm', 'machine/qemu.js', 'machine/qemu.worker.js',
@@ -250,7 +240,7 @@ test('example pages use the vnext public SDK, not the internal host API', async 
 	const source = await fs.readFile(path.join(ROOT, 'examples/forge/index.html'), 'utf8');
 	const esmExample = await fs.readFile(path.join(DIST, 'examples/forge/index.html'), 'utf8');
 	assert.equal(esmExample, source, 'dist example must match the source example');
-	assert.match(esmExample, /import Forge from '\/vnext\.js'/);
+	assert.match(esmExample, /import Forge from '\/forge\.js'/);
 	assert.match(esmExample, /Forge\.create/);
 	assert.match(esmExample, /manifest: '\/systems\/efi-shell-canvas-vga\.vnext\.json'/);
 	assert.match(esmExample, /vm\.on\('',/);
@@ -720,7 +710,7 @@ test('examples/forge ships only the canvas demo', async () => {
 });
 
 test('SDK propagates the qemuModule version query to host and engine assets', async () => {
-	const sdk = await fs.readFile(path.join(DIST, 'forge.js'), 'utf8');
+	const sdk = await fs.readFile(path.join(DIST, 'forge.legacy.js'), 'utf8');
 	assert.match(sdk, /assetQuery/);
 	assert.match(sdk, /asset\('eos-host\.js'\)/);
 	assert.match(sdk, /asset\('qemu\.wasm'\)/);

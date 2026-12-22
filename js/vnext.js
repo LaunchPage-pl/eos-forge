@@ -1,6 +1,8 @@
-// EOS Forge vNext public API (worker-managed, OffscreenCanvas-capable).
+// EOS Forge vNext - Web Worker management library loaded by /forge.js.
+// This module owns worker lifecycle, SAB/COOP+COEP expectations, OffscreenCanvas
+// transfer, manifest validation, RPC event streaming and backend registration.
+// The public SDK entrypoint is /forge.js, which imports this library.
 // Decision-aligned (Q1-Q15): manifest object/URL, no system/engine, runtime vnext default,
-// vnext manages Web Workers, SharedArrayBuffer/COOP+COEP expected, ABI v1 consumer bridge,
 // canvas optional (warning "no display found"), no sendKey, vm.serial.send(), vm.manifest(),
 // reset() throws UNSUPPORTED, vm.on("", cb) catch-all, registerBackend().
 
@@ -439,12 +441,12 @@ function registerBackend(nameOrDefinition, maybeFactory) {
 	if (typeof name !== 'string' || !name.trim()) throw new ForgeConfigError('Backend name must be a non-empty string');
 	if (typeof factory !== 'function') throw new ForgeConfigError('Backend factory must be a function');
 	backendRegistry.set(name, { factory, capabilities });
-	return Forge;
+	return ForgeVNext;
 }
 function listBackends() { return Array.from(backendRegistry.keys()); }
 function isForgeError(error) { return error instanceof ForgeError || (error && typeof error === 'object' && typeof error.code === 'string' && error.name?.startsWith('Forge')); }
 
-const Forge = {
+const ForgeVNext = {
 	version: VERSION,
 	limit: Object.freeze({ manifestBytes: 256 * 1024 }),
 	errors: Object.freeze({
@@ -493,9 +495,10 @@ const Forge = {
 	diagnostics: Object.freeze({ registerModule() { throw new ForgeUnsupportedError('Forge.diagnostics.registerModule', 'vnext diagnostics bridge not wired in this build'); }, listModules() { return []; } }),
 };
 
-export default Forge;
+export default ForgeVNext;
 export {
-	Forge, ForgeVM, ForgeError, ForgeConfigError, ForgeManifestError, ForgeResourceError,
+	ForgeVNext, ForgeVNext as Forge, ForgeVM,
+	ForgeError, ForgeConfigError, ForgeManifestError, ForgeResourceError,
 	ForgeUnsupportedError, ForgeWorkerError, ForgeBackendError,
 	validateManifest, registerBackend, EVENT_NAMES, STATE_NAMES, VERSION,
 };

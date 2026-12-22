@@ -11,26 +11,30 @@ let canvas = null;
 let ctx = null;
 let frameTimer = null;
 let frame = 0;
+// The worker keeps a neutral stub on the canvas until the guest initializes
+// its own display; display.guest-ready stops the stub so it never overwrites
+// guest frames once a real QEMU/SDL backend is attached.
+let stubActive = true;
 
 function postEvent(name, message = '', code = 0) {
 	self.postMessage({ type: 'event', seq: ++seq, name, message, code });
 }
 
-function drawFrame() {
-	if (!ctx || !canvas) return;
+function stopStubTimer() {
+	clearInterval(frameTimer);
+	frameTimer = null;
+}
+
+function drawStubFrame() {
+	if (!ctx || !canvas || !stubActive) return;
 	frame++;
 	const w = canvas.width || 1024;
 	const h = canvas.height || 768;
 	ctx.fillStyle = '#0e1117';
 	ctx.fillRect(0, 0, w, h);
-	ctx.fillStyle = '#7dd3fc';
-	ctx.font = '24px system-ui, monospace';
-	ctx.fillText('EOS Forge vNext - OffscreenCanvas in Web Worker', 32, 56);
-	ctx.fillStyle = '#e6e9ef';
-	ctx.font = '18px system-ui, monospace';
-	ctx.fillText(`frame ${frame} | runtime: vnext | backend: stub`, 32, 92);
-	ctx.fillStyle = '#2b3240';
-	ctx.fillRect(32, 116, w - 64, 2);
+	ctx.fillStyle = '#64748b';
+	ctx.font = '16px system-ui, monospace';
+	ctx.fillText('EOS Forge vNext - awaiting guest display (stub)', 24, 40);
 }
 
 function attachCanvas(offscreen) {
@@ -38,15 +42,14 @@ function attachCanvas(offscreen) {
 	canvas = offscreen;
 	ctx = offscreen.getContext('2d');
 	if (!ctx) return false;
-	drawFrame();
-	clearInterval(frameTimer);
-	frameTimer = setInterval(drawFrame, 100); // worker-owned; never blocks main thread
+	drawStubFrame();
+	stopStubTimer();
+	if (stubActive) frameTimer = setInterval(drawStubFrame, 250); // worker-owned; never blocks main thread
 	return true;
 }
 
 function releaseCanvas() {
-	clearInterval(frameTimer);
-	frameTimer = null;
+	stopStubTimer();
 	canvas = null;
 	ctx = null;
 }
@@ -71,7 +74,14 @@ self.onmessage = async (ev) => {
 				const canvasAttached = attachCanvas(params?.canvas);
 				postEvent('display', canvasAttached ? 'offscreen-canvas-rendered' : 'no display found');
 				postEvent('state', 'running');
-				return ok({ started: true, stub: true, canvasAttached, hasDisplay: !!params?.hasDisplay });
+				return ok({ started: true, stub: stubActive, canvasAttached, hasDisplay: !!params?.hasDisplay });
+			}
+			case 'display.guest-ready': {
+				// Backend hook: guest initialized the framebuffer; stop painting the stub.
+				stubActive = false;
+				stopStubTimer();
+				postEvent('display', 'guest-display-ready');
+				return ok({ stubActive: false });
 			}
 			case 'pause': running = false; postEvent('state', 'paused'); return ok({ paused: true });
 			case 'resume': running = true; postEvent('state', 'running'); return ok({ resumed: true });

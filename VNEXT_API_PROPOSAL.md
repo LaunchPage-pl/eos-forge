@@ -1,9 +1,9 @@
 # EOS Forge API vNext - propozycja publicznego API JS (decyzje Q1-Q15 zamknięte)
 
-- **Status:** dokument kontraktu po decyzjach użytkownika; implementacja `js/vnext.js` i workera `js/vnext.worker.js` istnieje (commit `c22b886` + lokalna migracja SDK/demo niezatwierdzona do repo). Realny QEMU/WASM w workerze nadal nie jest podłączony.
+- **Status:** dokument kontraktu po decyzjach użytkownika; publiczny entrypoint to `/forge.js` (`js/forge.js`), który ładuje `vnext.js` jako bibliotekę zarządzania Web Workerami (`js/vnext.js` + `js/vnext.worker.js`). Stub canvasa pozostaje do momentu zainicjalizowania ekranu przez gościa. Realny QEMU/WASM w workerze nadal nie jest podłączony.
 - **Data:** 2026-12-22.
 - **Baza:** `C:/Users/SzymonIzdebski/Documents/projects/Programlingo/libs/eos-forge`, HEAD `fc40047`, publiczne SDK `js/forge-runtime.js` oraz schemat `systems/schema.json`.
-- **Charakter vnext:** **breaking major**. Zgodnie z decyzją Q3 nie utrzymujemy kompatybilności wstecznej: `system`, `engine`, `qemuModule`, `engineFactory` i `vm.system()` są usunięte z vnext. Obecny `forge.js` 1.x pozostaje dla istniejących stron, ale nie jest częścią kontraktu vnext.
+- **Charakter vnext:** **breaking major**. Zgodnie z decyzją Q3 nie utrzymujemy kompatybilności wstecznej: `system`, `engine`, `qemuModule`, `engineFactory` i `vm.system()` są usunięte z vnext. `/forge.js` jest teraz wyłącznie punktem wejścia vnext i wewnętrznie ładuje `vnext.js` (biblioteka zarządzania Web Workerami). Kod 1.x pozostał jako wewnętrzny bundle `forge.legacy.js` na potrzeby testów regresyjnych Inspectora, nie jako publiczne API.
 - **Metoda:** stan faktyczny 1.x jest opisany osobno, żeby nie mieszać go z nowym API. Wszystkie decyzje Q1-Q15 są zamknięte w sekcji 14. Ograniczenia z kodu (PS/2, worker/main-thread, `/machine/`, `vm.fs`) są zachowane i oznaczone.
 
 ## 0. Legenda
@@ -321,7 +321,7 @@ Forge.backends(); // ["qemu-wasm", ...]
 
 ---
 
-## 4. `vnext.js` - zarządzanie Web Workerami (ZDECYDOWANE, implementacja do wykonania)
+## 4. `vnext.js` - biblioteka zarządzania Web Workerami ładowana przez `/forge.js` (ZDECYDOWANE)
 
 > **Decyzja Q5/Q6/Q7/Q8:** `vnext.js` zarządza Web Workerami; używamy współdzielonej pamięci (`SharedArrayBuffer`, COOP+COEP); Inspector działa jako konsument ABI v1 **w workerze** plus cienka wersjonowana warstwa transportu/RPC; canvas w workerze przez `OffscreenCanvas`; brak synchronicznego czekania na głównym wątku; limity kolejki/overflow i test, że UI nie blokuje się przy zalewie zdarzeń.
 >

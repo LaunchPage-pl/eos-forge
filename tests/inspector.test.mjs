@@ -9,7 +9,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import Forge from '../dist/forge.js';
+// Legacy 1.x Inspector regression target; the public /forge.js is the vnext entrypoint.
+import Forge from '../dist/forge.legacy.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const diagnostics = Forge.diagnostics;
@@ -993,13 +994,12 @@ test('DevTools bootstrap init auto-detects window.demoVm or registry without loa
 	delete globalThis.demoVm;
 });
 
-test('build-sdk bundles Inspector into all public SDK outputs', async () => {
-	for (const name of ['forge.js', 'forge.global.js', 'forge.esm.js']) {
-		const text = await fs.readFile(path.join(ROOT, 'dist', name), 'utf8');
-		assert.ok(text.includes('createForgeDiagnostics'), `${name} must bundle inspector-core.js`);
-		assert.ok(text.includes('registerForgeKeyboardInspector'), `${name} must bundle inspector-keyboard.js`);
-	}
-	assert.equal(typeof (await import(pathToFileURL(path.join(ROOT, 'dist', 'forge.esm.js')).href)).default.diagnostics.attach, 'function');
+test('build-sdk bundles Inspector into the legacy 1.x output', async () => {
+	const name = 'forge.legacy.js';
+	const text = await fs.readFile(path.join(ROOT, 'dist', name), 'utf8');
+	assert.ok(text.includes('createForgeDiagnostics'), `${name} must bundle inspector-core.js`);
+	assert.ok(text.includes('registerForgeKeyboardInspector'), `${name} must bundle inspector-keyboard.js`);
+	assert.equal(typeof (await import(pathToFileURL(path.join(ROOT, 'dist', name)).href)).default.diagnostics.attach, 'function');
 });
 
 test('native probe ABI source and build script wiring are present', async () => {
