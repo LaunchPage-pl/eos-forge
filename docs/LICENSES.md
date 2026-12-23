@@ -43,8 +43,9 @@ The older root `THIRD_PARTY_LICENSES.md` is now only a compatibility pointer.
   `examples/x86_64/image` recipe via `npm run qemu-assets`; Linux and BusyBox
   are GPL components and their sources must be obtained through that recipe.
 - **Forge does not distribute** Windows installation media, FreeBSD images or
-  any third-party ISO/IMG download URL. The matching `systems/*.json` files are
-  marked as unbootable templates.
+  any third-party ISO/IMG download URL. The matching `systems/*.json` files
+  are unbootable templates (`name` ends with `-template`, no boot source; copy
+  one, add your own media and remove the suffix to make it bootable).
 - **Build-time tools** (C3C, Emscripten, Docker, NASM, Python) are not
   redistributed in `dist/` and keep their own licenses.
 

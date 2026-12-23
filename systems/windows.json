@@ -1,12 +1,10 @@
 {
-  "schema": "forge-system/v1",
+  "schema": "forge-manifest/v1",
   "name": "windows-template",
   "description": "Unbootable configuration template for a Windows guest.",
-  "engine": "qemu-wasm",
   "memory": 268435456,
-  "template": true,
   "bootOrder": "cdrom",
   "firmware": "bios",
   "media": [],
-  "notes": "Forge does not distribute, host or link to Windows installation media. You must supply your own licensed installation image on your own origin and create your own system JSON. The upstream QEMU WASM build is headless (-nographic), so graphical Windows setup is not available in this version."
+  "notes": "Forge does not distribute, host or link to Windows installation media. This file is kept as an unbootable template (name ends with -template) so the public SDK accepts it without boot media. You must supply your own licensed installation image on your own origin, add a media entry and rename it to a non-template name. The upstream QEMU WASM build is headless (-nographic), so graphical Windows setup is not available in this version."
 }

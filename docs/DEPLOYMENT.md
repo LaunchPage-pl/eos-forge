@@ -32,9 +32,9 @@ dist/
 │   ├── firmware/          U-Boot ROMs and EFI Shell assets (when built)
 │   ├── inspector-provenance.json  optional native probe build record
 │   └── guest/             generated bzImage + rootfs.bin
-├── systems/               schema.json + linux/freebsd/windows/efi-shell JSON
+├── systems/               manifest.schema.json (public vNext) + schema.json (legacy) + manifests
 ├── docs/index.html        English documentation
-├── examples/forge/        canvas EFI Shell demo
+├── examples/forge/        canvas Linux demo
 ├── LICENSE.txt            GPL-3.0
 ├── THIRD-PARTY.md         QEMU licensing and source availability
 ├── _headers               Netlify / Cloudflare Pages
@@ -42,8 +42,9 @@ dist/
 ```
 
 If QEMU assets are missing, the build still succeeds but stages
-`machine/MISSING-ASSETS.md` and marks `systems/linux.json` as a template. Such a
-deployment cannot boot a guest; run `npm run qemu-assets` and rebuild.
+`machine/MISSING-ASSETS.md` and adds a note to `systems/linux.json`; the file
+stays a valid `forge-manifest/v1` manifest, but the deployment cannot boot a
+guest until `npm run qemu-assets` is run and `dist/` is rebuilt.
 
 ## Host requirements
 
@@ -93,7 +94,7 @@ npm run serve:dist   # python3 scripts/serve.py --directory dist --port 8080 --b
 <!-- recommended: canonical ES module URL; also assigns window.Forge -->
 <script type="module">
   import Forge from "https://forge.launchpage.pl/forge.js";
-  const vm = await Forge.create({ system: "/systems/linux.json" });
+  const vm = await Forge.create({ manifest: "/systems/linux.json" });
   await vm.start();
 </script>
 ```
@@ -102,33 +103,34 @@ npm run serve:dist   # python3 scripts/serve.py --directory dist --port 8080 --b
 <!-- classic script variant for pages without ES module support -->
 <script src="https://forge.launchpage.pl/forge.global.js"></script>
 <script>
-  Forge.create({ system: "https://forge.launchpage.pl/systems/linux.json" })
+  Forge.create({ manifest: "https://forge.launchpage.pl/systems/linux.json" })
        .then(vm => vm.start());
 </script>
 ```
 
 A single JS file cannot be both a classic script and a native ES module with a
 default export, so `/forge.js` is a real ES module and `/forge.global.js` is the
-classic-script variant. Both are generated from `js/forge-runtime.js` and define
-`window.Forge`. `/forge.esm.js` is a compatibility alias of `/forge.js`.
+classic-script variant. `/forge.esm.js` is a compatibility alias of `/forge.js`.
+The legacy `/forge.legacy.js` (built from `js/forge-runtime.js`) remains the
+separate `forge-system/v1` compatibility entry point.
 
-A leading `/systems/...` path in `Forge.create({ system })` resolves against the
+A leading `/systems/...` path in `Forge.create({ manifest })` resolves against the
 SDK origin (`https://forge.launchpage.pl`), not the embedding page. Use a full
-URL for a system file hosted on another origin.
+URL for a manifest hosted on another origin.
 
-System JSON files on third-party origins must also be served with CORS.
-Relative asset URLs inside a system file resolve against that system file's
-URL, so an external site can point to its own disk images. Runtime engine and
-WASM URLs are always taken from Forge's `/machine/` directory and cannot be
-overridden by system JSON.
+Manifest JSON files on third-party origins must also be served with CORS.
+Relative asset URLs inside a manifest resolve against that manifest's URL, so
+an external site can point to its own disk images. Runtime engine and WASM URLs
+are always taken from Forge's `/machine/` directory and cannot be overridden by
+the manifest.
 
 ## Security model
 
-- System JSON is untrusted: strict allowlisted schema, URL scheme/host checks,
-  256 KiB size limit and explicit JSON parse errors.
+- Manifest JSON is untrusted: strict allowlisted `forge-manifest/v1` schema,
+  URL scheme/host checks, 256 KiB size limit and explicit JSON parse errors.
 - Guest resources are bounded (16 MiB firmware, 64 MiB kernel/initrd,
   512 MiB media) and fetched with a 30-second timeout.
-- No remote executable JavaScript is read from system JSON. QEMU glue is a
+- No remote executable JavaScript is read from manifest JSON. QEMU glue is a
   static asset controlled by Forge, not by a configuration file.
 - Any download failure is reported as a typed `ForgeResourceError`.
 

@@ -8,7 +8,7 @@ validation, runtime, assets and distribution.
 ## 1. Architecture (no separate runtimes)
 
 Forge has **one** QEMU WASM backend. Firmware selection happens only through the
-system JSON — there is no separate runtime for BIOS and UEFI.
+manifest JSON - there is no separate runtime for BIOS and UEFI.
 
 | `firmware` | Firmware source | How QEMU loads it | Notes |
 | --- | --- | --- | --- |
@@ -31,13 +31,12 @@ Optionally, `vgabios-stdvga.bin` is attached as an option ROM. The runtime
 rejects `firmware: "uefi"` without a UEFI ROM instead of falling back to
 SeaBIOS.
 
-### System JSON schema
+### Manifest JSON schema
 
 ```json
 {
-  "schema": "forge-system/v1",
+  "schema": "forge-manifest/v1",
   "name": "my-uboot-efi",
-  "engine": "qemu-wasm",
   "memory": 134217728,
   "firmware": "uefi",
   "uefi": {
@@ -62,16 +61,22 @@ for tests. This FAT-disk path is **not a confirmed boot**: its block-device
 reads fail in this qemu-wasm build (section 4). A working `Shell>` prompt is
 confirmed on the separate storage-free QFW serial path (section 5).
 
-Validation (`forge-system/v1` in `js/forge-runtime.js` + `systems/schema.json`):
+Validation (public `forge-manifest/v1` in `js/vnext.js` +
+`systems/manifest.schema.json`; legacy `forge-system/v1` in
+`js/forge-runtime.js` + `systems/schema.json`):
 
 - `firmware: "uefi"` requires `uefi.rom` (Das U-Boot); `uefi.backend`, if
   present, must be `"u-boot"`.
-- A `firmware` value other than `uefi` must not contain UEFI fields.
+- The legacy `forge-system/v1` validator rejects UEFI fields when `firmware` is
+  not `uefi`; both validators reject unknown keys.
 - The removed OVMF fields (`uefi.backend: "ovmf"`, `uefi.code`, `uefi.vars`,
   top-level `ovmfCode`/`ovmfVars`) are rejected with the migration error
   `OVMF backend removed; use firmware:"uefi" with uefi.rom`.
-- A system cannot inject engine/executable URLs - the SDK owns the URLs under
-  `/machine/`.
+- A manifest cannot inject engine/executable URLs or an `engine` key - the SDK
+  owns the engine and URLs under `/machine/`.
+- A manifest without a boot source is accepted only as an unbootable template
+  whose `name` ends with `-template`; `Forge.validateManifest` accepts it,
+  `Forge.create` rejects it, and `template: true` is always rejected.
 - Optional `media[].interface` accepts `"virtio"` (default, no change to the
   SeaBIOS/Linux paths) or `"ide"`. IDE mode is for U-Boot `load ide ...`
   diagnostics and is not required for ordinary systems.
@@ -291,9 +296,9 @@ The QFW system is serial-only (`-nographic`), so it does not mount a canvas.
   `FW_CFG_KERNEL_DATA`; `qfw load` copies it to `0x1000400`, and `bootefi`
   starts it with explicit size `0x11c000`.
 - `systems/efi-shell-uboot-qfw-probe.json` wires that kernel and ROM with no
-  block media. It remains a serial-only diagnostic system definition, not an
+  block media. It remains a serial-only diagnostic manifest, not an
   example page (`display.backend: "none"`, no canvas backend, serial console
-  only); the shipped example is the canvas demo in
+  only); the shipped example is the canvas Linux demo in
   `examples/forge/index.html`.
 - Browser serial transcript captured from `vm.on('serial')` (the actual EDK2
   prompt is `Shell>`, not `EFI Shell>`; the prompt ends with a space):

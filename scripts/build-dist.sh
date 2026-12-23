@@ -100,8 +100,7 @@ if [[ "$HAVE_QEMU" == "0" ]]; then
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 data = json.loads(p.read_text())
-data['template'] = True
-data['notes'] = (data.get('notes', '') + ' QEMU assets are missing in this dist build, so this system is a template only.').strip()
+data['notes'] = (data.get('notes', '') + ' QEMU assets are missing in this dist build; this manifest stays valid for forge-manifest/v1 but cannot boot until /machine/guest assets are staged.').strip()
 p.write_text(json.dumps(data, indent=2) + "\n")
 PY
 fi

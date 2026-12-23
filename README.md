@@ -7,7 +7,7 @@ Forge is a browser-based machine virtualization platform. The server is
 static-only: it serves files, and all emulation happens locally in the user's
 browser using WebAssembly. This repository contains the EOS Forge C3/WASM core,
 the JavaScript host API, the QEMU WASM integration, the public Forge SDK, the
-static system JSON files, and English HTML documentation.
+static manifest JSON files, and English HTML documentation.
 
 ## Public URL layout
 
@@ -28,24 +28,30 @@ https://forge.launchpage.pl/
 │   ├── firmware/         U-Boot ROMs and EFI Shell assets
 │   └── inspector-provenance.json   optional native probe build record
 ├── docs/index.html       English documentation
-├── examples/forge/       Canvas EFI Shell demo (public SDK)
+├── examples/forge/       Canvas Linux demo (public SDK)
 └── systems/
-    ├── schema.json
+    ├── manifest.schema.json  public forge-manifest/v1 schema
+    ├── schema.json      legacy forge-system/v1 schema (forge.legacy.js)
     ├── linux.json
-    ├── freebsd.json      template
-    ├── windows.json      template
+    ├── freebsd.json      unbootable template (name ends -template)
+    ├── windows.json      unbootable template (name ends -template)
     ├── efi-shell.json    U-Boot + FAT disk; prompt unverified
-    ├── efi-shell-uboot.json  prototype, not staged
+    ├── efi-shell-uboot.json  prototype
     ├── efi-shell-canvas-vga.json  QFW/VBE canvas demo
+    ├── efi-shell-canvas-vga.vnext.json  vNext canvas demo manifest
     └── efi-shell-uboot-qfw-probe.json  QFW serial diagnostic
 ```
+
+All published `/systems/*.json` files are `forge-manifest/v1` manifests. The legacy
+`forge.legacy.js` compatibility runtime still validates `forge-system/v1` configs
+against `systems/schema.json`.
 
 Quick SDK use (recommended ES module; also sets `window.Forge`):
 
 ```html
 <script type="module">
   import Forge from "https://forge.launchpage.pl/forge.js";
-  const vm = await Forge.create({ system: "/systems/linux.json" });
+  const vm = await Forge.create({ manifest: "/systems/linux.json" });
   // Mount a <canvas> before start() for the real VGA framebuffer.
   vm.display.mount(document.querySelector("#screen"));
   await vm.start();
@@ -57,13 +63,13 @@ Classic script (no `type="module"`):
 ```html
 <script src="https://forge.launchpage.pl/forge.global.js"></script>
 <script>
-  Forge.create({ system: "https://forge.launchpage.pl/systems/linux.json" })
+  Forge.create({ manifest: "https://forge.launchpage.pl/systems/linux.json" })
        .then(vm => vm.start());
 </script>
 ```
 
 Working demo: [examples/forge/index.html](examples/forge/index.html) (ES module;
-canvas framebuffer and EFI Shell).
+canvas framebuffer with the reference Linux guest).
 Build and serve it with `npm run build:dist && npm run serve:dist`, then open
 `http://127.0.0.1:8080/examples/forge/`. See [examples/forge/README.md](examples/forge/README.md).
 
@@ -346,7 +352,9 @@ stateDiagram-v2
   `-bios`. OVMF pflash was removed: `uefi.backend: "ovmf"`, `uefi.code`/`uefi.vars`
   and top-level `ovmfCode`/`ovmfVars` are rejected by both validators with
   `OVMF backend removed; use firmware:"uefi" with uefi.rom`. The public
-  `forge-system/v1` schema requires `uefi.rom` whenever `firmware` is `uefi`.
+  `forge-manifest/v1` schema (`systems/manifest.schema.json`) and the legacy
+  `forge-system/v1` schema (`systems/schema.json`) require `uefi.rom` whenever
+  `firmware` is `uefi`.
 - EFI Shell status: the QFW serial path
   (`systems/efi-shell-uboot-qfw-probe.json`) has a confirmed `Shell>` prompt and
   a real `ver` command in the browser. The FAT-disk prompt and keyboard input

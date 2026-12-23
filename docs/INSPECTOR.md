@@ -3,7 +3,7 @@
 Forge Inspector is an additive diagnostics layer exposed as
 `Forge.diagnostics` (also reachable as `import Forge from '/forge.js'` →
 `Forge.diagnostics`). It observes the keyboard path without changing
-`Forge.create`, `ForgeVM`, system JSON, or the guest runtime, and without
+`Forge.create`, `ForgeVM`, manifest JSON, or the guest runtime, and without
 network or storage writes. All state lives in the browser session; `export()`
 is an explicit, already redacted copy.
 

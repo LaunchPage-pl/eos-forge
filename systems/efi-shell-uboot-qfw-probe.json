@@ -1,8 +1,7 @@
 {
-  "schema": "forge-system/v1",
+  "schema": "forge-manifest/v1",
   "name": "efi-shell-uboot-qfw-probe",
   "description": "Das U-Boot loads the EFI Shell from QEMU fw_cfg via qfw instead of a disk and starts it in RAM with bootefi.",
-  "engine": "qemu-wasm",
   "memory": 134217728,
   "bootOrder": "hdd",
   "firmware": "uefi",

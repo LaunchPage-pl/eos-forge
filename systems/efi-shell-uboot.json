@@ -1,9 +1,7 @@
 {
-  "schema": "forge-system/v1",
+  "schema": "forge-manifest/v1",
   "name": "efi-shell-uboot",
   "description": "Prototype: Das U-Boot qemu-x86_64 ROM as lightweight UEFI-capable firmware booting an EFI Shell from a FAT disk.",
-  "template": true,
-  "engine": "qemu-wasm",
   "memory": 134217728,
   "bootOrder": "hdd",
   "firmware": "uefi",

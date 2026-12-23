@@ -2,10 +2,11 @@
 
 EOS Forge is split into layers so that the core stays small, deterministic and
 testable natively, while all environment dependencies (browser, filesystem,
-emulator) live in the JS host. Above the host sits the public Forge SDK — a
+emulator) live in the JS host. Above the host sits the public Forge SDK - a
 static JS file published at `/forge.js`, `/forge.global.js` and `/forge.esm.js`
 that isolates the application from the internal ABI and enforces the
-`forge-system/v1` schema.
+`forge-manifest/v1` manifest schema. The legacy `/forge.legacy.js`
+compatibility entry point keeps the older `forge-system/v1` schema.
 
 QEMU WASM is the **only** backend: there is no backend selection and no built-in
 emulator. The development host API is headless (`-nographic`) — the
@@ -31,7 +32,7 @@ flowchart LR
 
     subgraph SDK["Public Forge SDK"]
         FORGE["forge.js / forge.global.js<br/>Forge.create + vm.*"]
-        SCHEMA["forge-system/v1<br/>validation + limits"]
+        SCHEMA["forge-manifest/v1<br/>validation + limits"]
         DIAG["Forge.diagnostics<br/>keyboard probe (P0)"]
         DEVTOOLS["devtools.js<br/>static DevTools bootstrap"]
     end

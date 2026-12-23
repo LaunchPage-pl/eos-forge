@@ -1,8 +1,7 @@
 {
-  "schema": "forge-system/v1",
+  "schema": "forge-manifest/v1",
   "name": "efi-shell",
   "description": "Das U-Boot UEFI firmware (qemu-x86_64 ROM) booting an EFI Shell from a FAT superfloppy disk.",
-  "engine": "qemu-wasm",
   "memory": 134217728,
   "bootOrder": "hdd",
   "firmware": "uefi",

@@ -1,9 +1,9 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>EFI Shell on canvas - EOS Forge vNext</title>
+<title>Linux (reference) - EOS Forge vNext</title>
 <style>
 	:root { color-scheme: dark; --bg:#0e1117; --panel:#171b24; --line:#2b3240; --text:#e6e9ef; --muted:#9aa4b2; --accent:#7dd3fc; }
 	* { box-sizing:border-box; }
@@ -27,7 +27,7 @@
 </head>
 <body>
 <main>
-	<h1>EFI Shell on a real canvas (vNext)</h1>
+	<h1>Linux (reference guest) on canvas (vNext)</h1>
 	<p class="tagline">manifest &rarr; Web Worker &rarr; OffscreenCanvas + serial event stream.</p>
 	<p class="note">
 		Public SDK contract: <code>import Forge from '/forge.js'</code> &rarr; loads <code>vnext.js</code> (Web Worker manager); <code>Forge.create({ manifest })</code> (URL or object), default runtime <code>vnext</code>, no legacy system or engine options.
@@ -38,7 +38,7 @@
 		<button id="start">Start</button>
 		<button id="stop" disabled>Stop</button>
 		<button id="reset">Reset</button>
-		<input id="serial-input" value="ver&#13;" aria-label="Serial text to send">
+		<input id="serial-input" value="uname -a&#10;" aria-label="Serial text to send">
 		<button id="serial-send">serial.send()</button>
 		<span id="state">state: -</span>
 	</div>
@@ -81,7 +81,7 @@
 
 		try {
 			const options = {
-				manifest: '/systems/efi-shell-canvas-vga.vnext.json'
+				manifest: '/systems/linux.json'
 				// runtime omitted => "vnext"; any other runtime throws a clear error
 			};
 			if (params.get('badruntime') === '1') options.runtime = 'legacy';

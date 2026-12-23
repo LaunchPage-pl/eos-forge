@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import vm from 'node:vm';
 import { pathToFileURL } from 'node:url';
+import { validateJsonSchema } from './fixtures/mini-json-schema.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist');
@@ -159,6 +160,54 @@ test('manifest schema drops OVMF fields and requires uefi.rom for firmware uefi'
 		assert.ok(uefiRule, `${rel}: uefi firmware rule`);
 		assert.deepEqual(uefiRule.then.required, ['uefi'], `${rel}: uefi required`);
 		assert.deepEqual(uefiRule.then.properties.uefi.required, ['rom'], `${rel}: uefi.rom required`);
+		const templateRule = schema.allOf.find((rule) => rule.if?.not?.anyOf !== undefined);
+		assert.ok(templateRule, `${rel}: unbootable template rule`);
+		assert.deepEqual(templateRule.then.required, ['name'], `${rel}: template name required`);
+		assert.equal(templateRule.then.properties.name.pattern, '-template$', `${rel}: template name pattern`);
+	}
+});
+
+test('unbootable *-template manifests are exempt from boot source in validateManifest but rejected by create', async () => {
+	const template = {
+		schema: 'forge-manifest/v1',
+		name: 'demo-template',
+		memory: 128 * 1024 * 1024,
+		firmware: 'bios',
+		media: [],
+	};
+	const validated = Forge.validateManifest(template);
+	assert.equal(validated.valid, true, validated.errors.join('; '));
+	const schema = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', 'manifest.schema.json'), 'utf8'));
+	assert.equal(validateJsonSchema(schema, template).valid, true);
+	await assert.rejects(
+		Forge.create({ manifest: template }),
+		/Manifest "demo-template" is an unbootable template and cannot be started; copy it, add a boot source, and remove the "-template" suffix from name/,
+	);
+
+	const ordinary = { ...template, name: 'demo' };
+	const rejected = Forge.validateManifest(ordinary);
+	assert.equal(rejected.valid, false);
+	assert.match(rejected.errors[0], /only unbootable templates named "\*-template" are exempt/);
+	const schemaResult = validateJsonSchema(schema, ordinary);
+	assert.equal(schemaResult.valid, false);
+	assert.ok(schemaResult.errors.some((error) => /name/.test(error)), schemaResult.errors.join('; '));
+	await assert.rejects(Forge.create({ manifest: ordinary }), /needs a boot source/);
+
+	const flag = { ...template, template: true };
+	assert.equal(Forge.validateManifest(flag).valid, false);
+	assert.equal(validateJsonSchema(schema, flag).valid, false);
+	const dotted = { ...template, name: 'demo-template.txt' };
+	assert.equal(Forge.validateManifest(dotted).valid, false);
+	assert.equal(validateJsonSchema(schema, dotted).valid, false);
+
+	// Any real boot source makes a non-template manifest valid.
+	for (const bootable of [
+		{ ...ordinary, kernel: '/machine/guest/bzImage' },
+		{ ...ordinary, media: [{ type: 'hda', url: '/machine/guest/rootfs.bin' }] },
+		{ ...ordinary, firmware: 'uefi', uefi: { backend: 'u-boot', rom: '/machine/firmware/u-boot.rom' } },
+	]) {
+		assert.equal(Forge.validateManifest(bootable).valid, true);
+		assert.equal(validateJsonSchema(schema, bootable).valid, true);
 	}
 });
 

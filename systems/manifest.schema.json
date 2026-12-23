@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://forge.launchpage.pl/systems/manifest.schema.json",
   "title": "EOS Forge vNext manifest (forge-manifest/v1)",
+  "$comment": "A manifest without a boot source (kernel, non-empty media, or firmware \"uefi\") is accepted only as an unbootable template whose name ends with \"-template\". Such templates validate here and in Forge.validateManifest, but Forge.create rejects them until a boot source is added and the suffix is removed.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "name"],
@@ -67,6 +68,21 @@
       "then": {
         "required": ["uefi"],
         "properties": { "uefi": { "required": ["rom"] } }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            { "required": ["kernel"] },
+            { "required": ["media"], "properties": { "media": { "minItems": 1 } } },
+            { "required": ["firmware"], "properties": { "firmware": { "const": "uefi" } } }
+          ]
+        }
+      },
+      "then": {
+        "required": ["name"],
+        "properties": { "name": { "pattern": "-template$" } }
       }
     }
   ]

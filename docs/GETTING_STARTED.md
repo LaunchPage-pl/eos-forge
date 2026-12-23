@@ -170,8 +170,15 @@ filesystem. The `config.filesystem` keys (`basefs`/`baseurl`, `proxy_url`) are
 accepted by the C3 validator, but the QEMU backend does not implement
 9p/virtfs; they do not grant access to guest files.
 
-Create a custom system JSON for the public SDK using the `forge-system/v1`
-schema ([`systems/schema.json`](../systems/schema.json), [documentation](index.html#custom)).
+Create a custom manifest JSON for the public SDK using the `forge-manifest/v1`
+schema ([`systems/manifest.schema.json`](../systems/manifest.schema.json),
+[documentation](index.html#custom)). Copy one of the published
+`/systems/*.json` manifests or write a manifest with a boot source (`kernel`,
+non-empty `media`, or `firmware: "uefi"` with `uefi.rom`). Do not add `engine`
+or `template`; `Forge.validateManifest()` checks it with the same vNext
+validator as `Forge.create()`. The legacy `forge-system/v1` schema
+([`systems/schema.json`](../systems/schema.json)) remains only for the
+`/forge.legacy.js` compatibility entry point.
 
 ## What you should see
 
@@ -217,8 +224,8 @@ keyboard module reports `unsupported` and cannot emit `pass`/`fail`. See
 | No events | Register `vm.event(...)` before `vm.run()`; earlier events are buffered in the host. |
 | `eos.fs.read: filesystem is not available` | `filesystem` keys do not enable 9p in the QEMU backend. `vm.fs.read()` reads only staged runtime files (`/pack/...`). |
 | `ForgeUnsupportedError: vm.fs.getFile ...` | This is the expected result: QEMU WASM has no generic guest filesystem access. Use `vm.fs.readStagedAsset()`. |
-| `system ... is a template and cannot be started` | `freebsd.json` / `windows.json` are unbootable templates. Copy the file, add your own `kernel` / `media` and remove `"template": true`. |
-| `unknown keys are not allowed` | The public `forge-system/v1` schema is strict — remove keys from the internal C3 config (`qemu_wasm`, `bios`, …). |
+| `Manifest "...-template" is an unbootable template and cannot be started` | `freebsd.json` / `windows.json` are unbootable templates (their `name` ends with `-template` and they have no boot source). Copy the file, add your own boot source (`kernel`, non-empty `media`, or `firmware: "uefi"` + `uefi.rom`) and remove the `-template` suffix from `name`. `"template": true` is rejected in vNext. |
+| `Manifest contains unknown key "..."` / `unknown keys are not allowed` | The public `forge-manifest/v1` (and legacy `forge-system/v1`) schema is strict — remove keys from the internal C3 config (`qemu_wasm`, `bios`, `engine`, …). |
 
 ## Related documents
 

@@ -113,7 +113,10 @@ relabel QEMU artifacts as GPLv3.
   build recipe when distributing these images.
 - Forge does **not** distribute Windows installation media, FreeBSD images,
   or any third-party ISO/IMG download URL. The corresponding files under
-  `systems/` are explicitly marked unbootable templates.
+  `systems/` are unbootable templates: their `name` ends with `-template` and
+  they declare no boot source (copy one, add your own media and remove the
+  suffix to create a bootable manifest). `"template": true` is not used in
+  `forge-manifest/v1`.
 
 ## 4. Build-time tools (not redistributed)
 

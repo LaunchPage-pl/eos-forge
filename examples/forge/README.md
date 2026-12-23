@@ -6,10 +6,11 @@ This folder contains the single supported public-SDK demo page.
 | --- | --- | --- |
 | `index.html` | `import Forge from '/forge.js'` (ES module, loads `vnext.js` worker manager) | `Forge.create({ manifest })`, default `runtime: "vnext"`, Web Worker + OffscreenCanvas, lifecycle controls, `vm.serial.send()`, catch-all `vm.on("", cb)` |
 
-`index.html` loads the public vnext manifest `/systems/efi-shell-canvas-vga.vnext.json`
-(`schema: "forge-manifest/v1"`, no `engine` field). It does **not** use
-`system`, `qemuModule`, `engineFactory`, or internal `src/*`/host APIs, so the
-same flow works from the `dist/` output.
+`index.html` loads the public vnext manifest `/systems/linux.json`
+(`schema: "forge-manifest/v1"`, no `engine` field) and shows the reference Linux
+guest on the canvas. It does **not** use `system`, `template`, `qemuModule`,
+`engineFactory`, or internal `src/*`/host APIs, so the same flow works from the
+`dist/` output.
 
 QA hooks on the URL:
 
@@ -24,7 +25,7 @@ keeps a neutral stub on the canvas until the guest initializes its display
 vnext worker and full SDL/PS/2 keyboard input to the guest are **not yet wired
 or verified**. `vm.serial.send()` is the serial/PTY channel, not keyboard input.
 Do not treat typing at the prompt as a proven capability; see
-`docs/INSPECTOR.md` and `VNEXT_API_PROPOSAL.md`.
+`docs/INSPECTOR.md`.
 
 ## Running locally
 

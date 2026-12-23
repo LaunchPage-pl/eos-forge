@@ -46,7 +46,7 @@
 <section id="what">
 	<h2>1. What Forge is</h2>
 	<p>Forge is a browser-based machine virtualization platform delivered as a JavaScript SDK. A website can embed Forge and let each visitor run a virtual machine locally in their own browser. All emulation happens in the visitor's browser using WebAssembly.</p>
-	<p>Launchpage distributes <strong>static assets only</strong>: the SDK, the EOS Forge core, a QEMU WebAssembly build and system JSON files. There is no backend, no database, no session service and no server-side VM execution. Forge never sends guest state to a server.</p>
+	<p>Launchpage distributes <strong>static assets only</strong>: the SDK, the EOS Forge core, a QEMU WebAssembly build and manifest JSON files. There is no backend, no database, no session service and no server-side VM execution. Forge never sends guest state to a server.</p>
 	<div class="note">Forge is the product name. EOS Forge is the underlying core and QEMU WebAssembly is a separately licensed third-party engine.</div>
 </section>
 
@@ -59,7 +59,7 @@
                                    +--&gt; /machine/qemu.wasm + /machine/qemu.js
                                               |  (Emscripten pthread Web Workers)
                                               +-- guest kernel / disk from /machine/guest/</code></pre>
-	<p>The SDK downloads and validates a system JSON file, builds an internal engine configuration and calls the existing EOS Forge host API. The host registers the QEMU adapter through a small C ABI (backend vtable), and QEMU performs the actual x86_64 emulation. Core events are polled and delivered to your callbacks; no Worker or Emscripten detail is part of the public API.</p>
+	<p>The SDK downloads and validates a manifest JSON file, builds an internal engine configuration and calls the existing EOS Forge host API. The host registers the QEMU adapter through a small C ABI (backend vtable), and QEMU performs the actual x86_64 emulation. Core events are polled and delivered to your callbacks; no Worker or Emscripten detail is part of the public API.</p>
 	<p>The engine bridge uses a documented internal event protocol (<code>emulator-ready</code>, <code>emulator-loaded</code>, <code>emulator-started</code>, <code>emulator-stopped</code>, <code>download-error</code>, <code>error</code>, <code>serial0-output-byte</code>). The SDK translates it into Forge events such as <code>ready</code>, <code>boot</code> and <code>serial</code>.</p>
 </section>
 
@@ -76,17 +76,17 @@
   console.log(window.Forge.version);
 &lt;/script&gt;</code></pre>
 	<div class="note warn"><strong>Which file?</strong> A single JavaScript file cannot be both a classic <code>&lt;script&gt;</code> (which rejects <code>export</code> syntax) and a native ES module with a default export. <code>/forge.js</code> is the canonical ES module and also sets <code>window.Forge</code>. Use <code>/forge.global.js</code> only for classic scripts. Both are generated from the same source; <code>/forge.esm.js</code> is a compatibility alias of <code>/forge.js</code>.</div>
-	<p>No npm install is required. Runtime assets are always loaded from the SDK origin's <code>/machine/</code> directory; a system JSON file cannot change their URLs or inject JavaScript.</p>
-	<p>Working demo is published at <code>/examples/forge/</code>: <code>index.html</code> uses the ES module entry point, calls <code>Forge.create()</code>, mounts a real canvas framebuffer and shows the lifecycle controls.</p>
+	<p>No npm install is required. Runtime assets are always loaded from the SDK origin's <code>/machine/</code> directory; a manifest JSON file cannot change their URLs or inject JavaScript.</p>
+	<p>Working demo is published at <code>/examples/forge/</code>: <code>index.html</code> uses the ES module entry point, calls <code>Forge.create({ manifest: '/systems/linux.json' })</code>, mounts a real canvas framebuffer and shows the lifecycle controls.</p>
 </section>
 
 <section id="create">
 	<h2>4. Create a virtual machine</h2>
 	<pre><code>const vm = await Forge.create({
-  system: "https://forge.launchpage.pl/systems/linux.json"
+  manifest: "https://forge.launchpage.pl/systems/linux.json"
 });</code></pre>
-	<p><code>system</code> may be an absolute HTTP(S) URL or a path relative to the SDK origin (for example <code>"/systems/linux.json"</code>). The file must pass the shared <code>forge-system/v1</code> schema. Download failures, invalid JSON and schema errors reject with <code>ForgeConfigError</code> or <code>ForgeResourceError</code>.</p>
-	<p>Available published systems: <code>/systems/linux.json</code> (reference guest generated from this repository), <code>/systems/freebsd.json</code> and <code>/systems/windows.json</code> (unbootable templates - Forge does not distribute FreeBSD or Windows media), <code>/systems/efi-shell.json</code> (U-Boot plus FAT disk; prompt unverified), <code>/systems/efi-shell-canvas-vga.json</code> (QFW/VBE canvas demo), <code>/systems/efi-shell-uboot-qfw-probe.json</code> (QFW serial diagnostic with a confirmed <code>Shell&gt;</code> prompt) and <code>/systems/efi-shell-uboot.json</code> (prototype, not staged).</p>
+	<p><code>manifest</code> may be an absolute HTTP(S) URL, a path relative to the SDK origin (for example <code>"/systems/linux.json"</code>), or an inline manifest object. The file must pass the public <code>forge-manifest/v1</code> schema (<code>/systems/manifest.schema.json</code>). Legacy <code>forge-system/v1</code> files are rejected with a migration error; use <code>/forge.legacy.js</code> only for legacy compatibility. Download failures, invalid JSON and schema errors reject with <code>ForgeConfigError</code> or <code>ForgeResourceError</code>.</p>
+	<p>Available published manifests (all <code>forge-manifest/v1</code>): <code>/systems/linux.json</code> (reference guest generated from this repository), <code>/systems/freebsd.json</code> and <code>/systems/windows.json</code> (unbootable templates - their <code>name</code> ends with <code>-template</code> and they have no boot source; <code>Forge.validateManifest()</code> accepts them but <code>Forge.create()</code> rejects them until you copy them, add a boot source and rename them - Forge does not distribute FreeBSD or Windows media), <code>/systems/efi-shell.json</code> (U-Boot plus FAT disk; prompt unverified), <code>/systems/efi-shell-uboot.json</code> (prototype, not staged), <code>/systems/efi-shell-uboot-qfw-probe.json</code> (QFW serial diagnostic with a confirmed <code>Shell&gt;</code> prompt), <code>/systems/efi-shell-canvas-vga.json</code> and <code>/systems/efi-shell-canvas-vga.vnext.json</code> (QFW/VBE canvas manifests).</p>
 </section>
 
 <section id="lifecycle">
@@ -141,7 +141,7 @@ vm.display.capabilities;      // { framebuffer:true, serialConsole:true,
                               //   keyboard:true, mouse:true }</code></pre>
 	<p>When you pass a <code>&lt;canvas&gt;</code>, Forge boots QEMU with its SDL2 VGA backend and Emscripten renders actual guest framebuffer pixels into that canvas. This must be done <strong>before</strong> <code>vm.start()</code>, because the display backend is fixed when the engine initialises. Click the canvas to give it keyboard focus; SDL forwards keyboard and mouse events to the guest.</p>
 	<p>Passing any other element keeps the real serial-console view: Forge appends a <code>&lt;pre&gt;</code> and writes guest COM1 output into it. This is not a fake framebuffer. Call <code>display.unmount()</code> to detach the SDK from either view.</p>
-	<p><code>display.backend</code> in the system JSON selects the mode: <code>"sdl"</code> (default) enables the canvas framebuffer; <code>"none"</code> disables the canvas backend for a serial-only guest (serial console only, no canvas). The <code>efi-shell-uboot-qfw-probe.json</code> diagnostic uses <code>"none"</code>.</p>
+	<p><code>display.backend</code> in the manifest JSON selects the mode: <code>"sdl"</code> (default) enables the canvas framebuffer; <code>"none"</code> disables the canvas backend for a serial-only guest (serial console only, no canvas). The <code>efi-shell-uboot-qfw-probe.json</code> diagnostic uses <code>"none"</code>.</p>
 </section>
 
 <section id="filesystem">
@@ -157,13 +157,12 @@ const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
 </section>
 
 <section id="custom">
-	<h2>9. Custom system JSON</h2>
-	<p>Copy one of the files under <code>/systems/</code> and host it on your own HTTPS origin. Validation is strict: unknown keys are rejected, so configuration files cannot inject runtime paths or executable JavaScript.</p>
+	<h2>9. Custom manifest JSON</h2>
+	<p>Copy one of the manifests under <code>/systems/</code> and host it on your own HTTPS origin. Validation is strict: unknown keys are rejected, so manifest files cannot inject runtime paths or executable JavaScript. The published schema is <code>/systems/manifest.schema.json</code>, and <code>Forge.validateManifest(json)</code> applies the same rules as <code>Forge.create()</code> without starting a VM.</p>
 	<pre><code>{
-  "schema": "forge-system/v1",
+  "schema": "forge-manifest/v1",
   "name": "my-linux",
   "description": "My own disk image",
-  "engine": "qemu-wasm",
   "memory": 134217728,
   "bootOrder": "hdd",
   "firmware": "bios",
@@ -172,18 +171,20 @@ const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
 }</code></pre>
 	<table>
 		<tr><th>Field</th><th>Rule</th></tr>
-		<tr><td><code>schema</code>, <code>engine</code></td><td>Must be <code>forge-system/v1</code> and <code>qemu-wasm</code>.</td></tr>
-		<tr><td><code>name</code></td><td>1–63 characters.</td></tr>
-		<tr><td><code>memory</code></td><td>Power of two, 16 MiB–1 GiB.</td></tr>
+		<tr><td><code>schema</code></td><td>Must be <code>forge-manifest/v1</code>. <code>engine</code> is not allowed in vNext (legacy <code>forge-system/v1</code> belongs to <code>/forge.legacy.js</code> only).</td></tr>
+		<tr><td><code>name</code></td><td>1-63 characters. A manifest without a boot source is accepted only when <code>name</code> ends with <code>-template</code>: <code>Forge.validateManifest()</code> accepts it as an unbootable template, while <code>Forge.create()</code> rejects it with a clear error until a boot source is added and the suffix removed.</td></tr>
+		<tr><td><code>memory</code></td><td>Power of two, 16 MiB-1 GiB (default 128 MiB).</td></tr>
 		<tr><td><code>bootOrder</code></td><td><code>auto</code>, <code>floppy</code>, <code>cdrom</code> or <code>hdd</code>.</td></tr>
-		<tr><td><code>firmware</code></td><td><code>auto</code>, <code>bios</code> or <code>uefi</code>. <code>uefi</code> requires <code>uefi.rom</code> (Das U-Boot ROM). Legacy OVMF pflash fields are rejected with a migration error.</td></tr>
-		<tr><td><code>uefi</code></td><td><code>{ "backend": "u-boot", "rom": "..." }</code> for Das U-Boot; <code>backend</code> is optional and defaults to <code>"u-boot"</code>, <code>rom</code> is required. OVMF pflash fields (<code>backend: "ovmf"</code>, <code>code</code>, <code>vars</code>, top-level <code>ovmfCode</code>/<code>ovmfVars</code>) were removed and are rejected.</td></tr>
+		<tr><td><code>firmware</code></td><td><code>bios</code> or <code>uefi</code>. <code>uefi</code> requires <code>uefi.rom</code> (Das U-Boot ROM). Legacy OVMF pflash fields are rejected with a migration error.</td></tr>
+		<tr><td><code>uefi</code></td><td><code>{ "backend": "u-boot", "rom": "..." }</code> for Das U-Boot; <code>backend</code> is optional and defaults to <code>"u-boot"</code>, <code>rom</code> is required when <code>firmware</code> is <code>"uefi"</code>. OVMF pflash fields (<code>backend: "ovmf"</code>, <code>code</code>, <code>vars</code>, top-level <code>ovmfCode</code>/<code>ovmfVars</code>) were removed and are rejected.</td></tr>
 		<tr><td><code>media</code></td><td>At most 8 entries; types <code>fda</code>, <code>fdb</code>, <code>cdrom</code>, <code>hda</code>, <code>hdb</code>, <code>multiboot</code>. Optional <code>interface</code> is <code>virtio</code> (default) or <code>ide</code>; optional <code>transport</code> is <code>transitional</code> (default) or <code>modern</code>.</td></tr>
-		<tr><td><code>kernel</code>, <code>initrd</code></td><td>Optional HTTP(S) URLs for direct kernel boot.</td></tr>
-		<tr><td><code>display</code></td><td>Optional <code>width</code>/<code>height</code>/<code>depth</code> (default 1024x768x32). <code>backend</code> is <code>"sdl"</code> (default, canvas framebuffer) or <code>"none"</code> (no canvas backend; serial-console output only, e.g. a headless diagnostic system).</td></tr>
-		<tr><td><code>template</code></td><td><code>true</code> marks a deliberately unbootable, documentation-only configuration.</td></tr>
+		<tr><td><code>kernel</code>, <code>initrd</code>, <code>cmdline</code></td><td>Optional direct kernel boot fields. A manifest needs a boot source: <code>kernel</code>, non-empty <code>media</code>, or <code>firmware: "uefi"</code>, except unbootable <code>*-template</code> manifests.</td></tr>
+		<tr><td><code>display</code></td><td>Optional <code>width</code>/<code>height</code>/<code>depth</code> (default 1024x768x32). <code>backend</code> is <code>"sdl"</code> (default, canvas framebuffer) or <code>"none"</code> (no canvas backend; serial-console output only, e.g. a headless diagnostic manifest).</td></tr>
+		<tr><td><code>input</code></td><td>Optional <code>backend</code>, <code>keyboard</code> and <code>mouse</code>, each <code>"sdl"</code> or <code>"none"</code> (defaults follow <code>display.backend</code>).</td></tr>
+		<tr><td><code>description</code>, <code>notes</code></td><td>Optional human-readable strings.</td></tr>
+		<tr><td><code>template</code></td><td><code>"template": true</code> is rejected in vNext; omit it. Use the <code>-template</code> name suffix for a deliberately unbootable template.</td></tr>
 	</table>
-	<p>Resource URLs must be HTTPS (plain HTTP is allowed only for <code>localhost</code>), must not contain credentials and must not use <code>file:</code>, <code>data:</code>, <code>javascript:</code> or similar schemes. Downloads are bounded: system JSON 256 KiB, firmware 16 MiB, kernel/initrd 64 MiB, media 512 MiB, with a 30-second timeout. Use <code>Forge.validateSystem(json)</code> to check a configuration before publishing it.</p>
+	<p>Resource URLs must be HTTPS (plain HTTP is allowed only for <code>localhost</code>), must not contain credentials and must not use <code>file:</code>, <code>data:</code>, <code>javascript:</code> or similar schemes. Downloads are bounded: manifest JSON 256 KiB, firmware 16 MiB, kernel/initrd 64 MiB, media 512 MiB, with a 30-second timeout. Use <code>Forge.validateManifest(json)</code> to check a manifest before publishing it. The legacy <code>Forge.validateSystem(json)</code> remains only in <code>/forge.legacy.js</code>.</p>
 </section>
 
 <section id="browser">
@@ -203,7 +204,7 @@ Cross-Origin-Embedder-Policy: require-corp</code></pre>
 
 <section id="diagnostics">
 	<h2>11. Diagnostics (P0)</h2>
-	<p><code>Forge.diagnostics</code> is an <em>additive, read-only</em> diagnostics layer. It does not change <code>Forge.create()</code>, system JSON or guest behaviour, and it performs no network or storage writes. All state lives in the browser session; <code>export()</code> returns an explicit, redacted JSON copy.</p>
+	<p><code>Forge.diagnostics</code> is an <em>additive, read-only</em> diagnostics layer. It does not change <code>Forge.create()</code>, manifest JSON or guest behaviour, and it performs no network or storage writes. All state lives in the browser session; <code>export()</code> returns an explicit, redacted JSON copy.</p>
 	<pre><code>const session = await Forge.diagnostics.attach(vm, { modules: ['keyboard'] });
 session.onEvent((batch) =&gt; console.log(batch.events));
 const report = session.export();</code></pre>
@@ -236,8 +237,8 @@ const report = session.export();</code></pre>
 │   ├── inspector-provenance.json  (optional native probe record)
 │   └── guest/
 ├── docs/index.html
-├── examples/forge/   (canvas EFI Shell demo)
-└── systems/{linux,freebsd,windows,schema,efi-shell*}.json</code></pre>
+├── examples/forge/   (canvas Linux guest demo)
+└── systems/{linux,freebsd,windows,schema,manifest.schema,efi-shell*}.json</code></pre>
 </section>
 </main>
 <footer>Forge — Launch machine on your page for free. · <a href="https://forge.launchpage.pl/">forge.launchpage.pl</a></footer>

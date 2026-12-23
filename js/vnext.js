@@ -162,7 +162,10 @@ function validateManifest(input, baseUrl) {
 		}
 	}
 	const hasBootSource = manifest.kernel !== undefined || manifest.media?.length > 0 || manifest.firmware === 'uefi';
-	if (!hasBootSource) throw new ForgeManifestError('Manifest needs a boot source: "kernel", "media", or firmware "uefi"');
+	const isUnbootableTemplate = !hasBootSource && manifest.name.endsWith('-template');
+	if (!hasBootSource && !isUnbootableTemplate) {
+		throw new ForgeManifestError('Manifest needs a boot source: "kernel", "media", or firmware "uefi" (only unbootable templates named "*-template" are exempt)');
+	}
 	return Object.freeze(manifest);
 }
 
@@ -725,6 +728,10 @@ const ForgeVNext = {
 		if (runtime !== 'vnext') throw new ForgeConfigError(`Unsupported runtime "${runtime}". Only "vnext" is supported (Q4/Q5).`);
 		const baseUrl = options.baseUrl || (typeof document !== 'undefined' ? document.baseURI : (globalThis.location?.href || 'http://localhost/'));
 		const { manifest, manifestUrl } = await normalizeManifest(options.manifest, baseUrl);
+		const hasBootSource = manifest.kernel !== undefined || manifest.media?.length > 0 || manifest.firmware === 'uefi';
+		if (!hasBootSource && manifest.name.endsWith('-template')) {
+			throw new ForgeManifestError(`Manifest "${manifest.name}" is an unbootable template and cannot be started; copy it, add a boot source, and remove the "-template" suffix from name`);
+		}
 		const backend = options.backend ?? { type: 'qemu-wasm' };
 		if (!isPlainObject(backend) || typeof backend.type !== 'string') throw new ForgeConfigError('options.backend.type is required');
 		if (backendRegistry.size > 0 && !backendRegistry.has(backend.type) && backend.type !== 'qemu-wasm') {

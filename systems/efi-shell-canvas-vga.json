@@ -1,8 +1,7 @@
 {
-  "schema": "forge-system/v1",
+  "schema": "forge-manifest/v1",
   "name": "efi-shell-canvas-vga",
   "description": "Das U-Boot boots the EFI Shell from QEMU fw_cfg via qfw with a 1024x768x32 Bochs VBE framebuffer on the SDL canvas.",
-  "engine": "qemu-wasm",
   "memory": 134217728,
   "bootOrder": "hdd",
   "firmware": "uefi",

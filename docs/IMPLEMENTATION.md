@@ -6,14 +6,18 @@ Related documents: [documentation index](README.md), [public SDK documentation](
 
 Forge has three layers:
 
-1. **Public Forge SDK** — one dependency-free source file `js/forge-runtime.js`
-   generates the published entry points: `forge.js` (canonical ES module, also
-   sets `window.Forge`), `forge.global.js` (classic script) and `forge.esm.js`
-   (alias). The SDK validates untrusted `forge-system/v1` JSON, bounds every
-   download and exposes the documented `Forge.create()` / `vm.*` API plus the
-   additive `Forge.diagnostics` layer (P0). `devtools.js` is a static DevTools
-   bootstrap that wraps `window.Forge.diagnostics` without extra WASM. All engine
-   paths are forced to Forge's own `/machine/` origin.
+1. **Public Forge SDK** - `js/vnext.js` and the generated entry points `forge.js`
+   (canonical ES module, also sets `window.Forge`), `forge.global.js` (classic
+   script) and `forge.esm.js` (alias) implement the vNext manifest contract.
+   The SDK validates untrusted `forge-manifest/v1` manifests against
+   `systems/manifest.schema.json`, bounds every download and exposes the
+   documented `Forge.create({ manifest })` / `vm.*` API plus the additive
+   `Forge.diagnostics` layer (P0). `Forge.validateManifest()` uses the same
+   validator without starting a VM. The legacy `js/forge-runtime.js` still
+   builds `/forge.legacy.js` with `forge-system/v1` validation
+   (`systems/schema.json`). `devtools.js` is a static DevTools bootstrap that
+   wraps `window.Forge.diagnostics` without extra WASM. All engine paths are
+   forced to Forge's own `/machine/` origin.
 2. **C3 core** (`src/*.c3`) compiled to WebAssembly with Emscripten. It owns:
    - JSON configuration parsing and validation;
    - the machine registry and lifecycle (`NEW → READY → RUNNING → PAUSED → STOPPED`);
@@ -33,12 +37,15 @@ GPLv2 distribution obligations and the GPLv2/GPLv3 compatibility conflict.
 
 ## What works
 
-- `Forge.create({ system })` downloads and strictly validates a
-  `/systems/*.json` file, then returns a VM wrapper with `start()`, `pause()`,
-  `resume()`, `stop()`, `destroy()`, `on()`, `off()`, `state()`, `display` and
-  `fs`. Templates (`"template": true`) are rejected with a clear error.
+- `Forge.create({ manifest })` downloads and strictly validates a
+  `/systems/*.json` manifest, then returns a VM wrapper with `start()`,
+  `pause()`, `resume()`, `stop()`, `destroy()`, `on()`, `off()`, `state()`,
+  `display` and `fs`. A manifest without a boot source is accepted only when
+  its `name` ends with `-template`; `Forge.validateManifest()` allows it, but
+  `Forge.create()` rejects it as an unbootable template with a clear error.
+  `"template": true` is rejected by both.
 - `eos.load({ configText, engine, glue, qemu })` accepts inline config text, so
-  the SDK never trusts runtime paths supplied by third-party system JSON. The
+  the SDK never trusts runtime paths supplied by third-party manifest JSON. The
   internal C3 config may omit `qemu_wasm`/`qemu_js`: host-supplied `/machine/`
   paths win (the keys are still validated as strings when present).
 - `vm.event(name, callback)`, `vm.run()`, `pause()`, `resume()`, `stop()` and
@@ -61,8 +68,8 @@ GPLv2 distribution obligations and the GPLv2/GPLv3 compatibility conflict.
 - `qemu-wasm-module.js` fetches guest files, writes them into the Emscripten FS
   in `preRun` and passes `/pack/...` paths to QEMU. A minimal `Module.pty` shim
   replaces the upstream xterm-pty integration. The pthread worker URL is
-  supplied by the SDK and cannot be overridden by system JSON.
-- Resource downloads are bounded: system JSON 256 KiB, firmware 16 MiB,
+  supplied by the SDK and cannot be overridden by manifest JSON.
+- Resource downloads are bounded: manifest JSON 256 KiB, firmware 16 MiB,
   kernel/initrd 64 MiB, media 512 MiB, 30-second timeout, HTTPS-only URLs
   (loopback HTTP allowed for local development).
 - `firmware: "bios"` selects the SeaBIOS path. `firmware: "uefi"` is accepted by
@@ -153,15 +160,16 @@ side so the browser can reach it. See [GETTING_STARTED.md](GETTING_STARTED.md).
 | `devtools.js` | Static DevTools bootstrap for `Forge.diagnostics` |
 | `scripts/build-sdk.mjs` | Generates `forge.js`, `forge.global.js`, `forge.esm.js` |
 | `scripts/build-dist.sh` | Stages the complete static `dist/` site |
-| `systems/schema.json` | Canonical `forge-system/v1` JSON schema |
-| `systems/{linux,freebsd,windows}.json` | Public systems (last two are templates) |
-| `systems/efi-shell*.json` | U-Boot EFI Shell systems (FAT, QFW serial, VBE canvas, prototype) |
+| `systems/manifest.schema.json` | Canonical `forge-manifest/v1` manifest JSON schema |
+| `systems/schema.json` | Legacy `forge-system/v1` JSON schema (`forge.legacy.js` only) |
+| `systems/{linux,freebsd,windows}.json` | Public `forge-manifest/v1` manifests (`freebsd`/`windows` are unbootable `*-template` manifests) |
+| `systems/efi-shell*.json` | U-Boot EFI Shell manifests (FAT, QFW serial, VBE canvas, prototype, plus `efi-shell-canvas-vga.vnext.json`) |
 | `docs/index.html`, `docs/DEPLOYMENT.md` | Public SDK docs and hosting guide |
 | `docs/INSPECTOR.md`, `docs/native-probe-abi.md` | Diagnostics docs (P0) and optional native probe ABI |
 | `THIRD-PARTY.md` | Canonical licensing and source-availability notice |
 | `vendor/qemu_wasm/` | QEMU WASM artifacts (not committed; fetched via `npm run qemu-assets`) |
 | `vendor/qemu_wasm/guest/` | Generated `bzImage` + `rootfs.bin` used by `examples/basic` |
-| `examples/forge/` | Public SDK demo: canvas EFI Shell |
+| `examples/forge/` | Public SDK demo: canvas Linux guest |
 | `examples/basic/` | Development example: headless serial terminal |
 | `tests/` | Host/SDK/Inspector tests and mock QEMU module (legacy NASM fixture remains for tooling checks) |
 | `scripts/` | Reproducible build, asset fetch, test and COOP/COEP dev server |

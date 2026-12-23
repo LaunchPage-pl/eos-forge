@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import QemuMachine from '../js/qemu-wasm-module.js';
 import { capturedConfig } from './fixtures/capturing-qemu-module.mjs';
+import { validateJsonSchema } from './fixtures/mini-json-schema.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist');
@@ -118,13 +119,112 @@ test('validateSystem rejects unsafe resource URLs and bad memory', async () => {
 	assert.ok(js.errors.some((e) => e.includes('http: or https:')));
 });
 
-test('public /systems files validate against the shared schema', async () => {
-	const base = new URL('https://forge.launchpage.pl/systems/');
-	for (const name of ['linux.json', 'freebsd.json', 'windows.json', 'efi-shell-uboot-qfw-probe.json']) {
-		const config = JSON.parse(await fs.readFile(path.join(DIST, 'systems', name), 'utf8'));
-		const result = Forge.validateSystem(config, { base });
-		assert.equal(result.valid, true, `${name}: ${result.errors.join('; ')}`);
+let ForgeVNext;
+async function getForgeVNext() {
+	if (!ForgeVNext) {
+		const previous = globalThis.Forge;
+		ForgeVNext = (await import(pathToFileURL(path.join(DIST, 'forge.js')).href)).default;
+		if (previous === undefined) delete globalThis.Forge;
+		else globalThis.Forge = previous;
 	}
+	return ForgeVNext;
+}
+
+const SCHEMA_FILES = new Set(['schema.json', 'manifest.schema.json']);
+async function listManifests(dir) {
+	const names = (await fs.readdir(dir)).filter((name) => name.endsWith('.json') && !SCHEMA_FILES.has(name));
+	return names.sort();
+}
+
+async function readManifestSchema() {
+	return JSON.parse(await fs.readFile(path.join(ROOT, 'systems', 'manifest.schema.json'), 'utf8'));
+}
+
+test('public /systems files are forge-manifest/v1, pass vNext validation and manifest.schema.json', async () => {
+	const vnext = await getForgeVNext();
+	const schema = await readManifestSchema();
+	const distSchema = JSON.parse(await fs.readFile(path.join(DIST, 'systems', 'manifest.schema.json'), 'utf8'));
+	assert.deepEqual(distSchema, schema, 'dist system schema must match source');
+
+	const distBase = new URL('https://forge.launchpage.pl/systems/');
+	const names = await listManifests(path.join(ROOT, 'systems'));
+	assert.ok(names.length >= 8, `expected all system manifests, found ${names.join(', ')}`);
+	assert.deepEqual(await listManifests(path.join(DIST, 'systems')), names, 'dist/systems must mirror systems/*.json');
+
+	for (const name of names) {
+		const source = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', name), 'utf8'));
+		const dist = JSON.parse(await fs.readFile(path.join(DIST, 'systems', name), 'utf8'));
+		for (const [label, config] of [[`systems/${name}`, source], [`dist/systems/${name}`, dist]]) {
+			assert.equal(config.schema, 'forge-manifest/v1', `${label}: schema`);
+			assert.equal(config.engine, undefined, `${label}: engine must be removed`);
+			assert.notEqual(config.template, true, `${label}: template:true is forbidden in vNext`);
+			const schemaResult = validateJsonSchema(schema, config);
+			assert.equal(schemaResult.valid, true, `${label}: manifest.schema.json: ${schemaResult.errors.join('; ')}`);
+			const result = vnext.validateManifest(config, { base: distBase });
+			assert.equal(result.valid, true, `${label}: ${result.errors.join('; ')}`);
+			if (config.name.endsWith('-template')) {
+				await assert.rejects(vnext.create({ manifest: config, baseUrl: distBase.href }), /is an unbootable template and cannot be started/);
+			} else {
+				const vm = await vnext.create({ manifest: config, baseUrl: distBase.href });
+				assert.equal(vm.manifest().name, config.name, `${label}: create`);
+				assert.equal(vm.state(), 'new', `${label}: initial state`);
+				await vm.destroy();
+			}
+		}
+	}
+});
+
+test('unbootable *-template manifests validate only through the explicit template exemption and cannot be started', async () => {
+	const vnext = await getForgeVNext();
+	const schema = await readManifestSchema();
+	const base = new URL('https://forge.launchpage.pl/systems/');
+
+	for (const name of ['freebsd.json', 'windows.json']) {
+		const config = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', name), 'utf8'));
+		assert.equal(config.schema, 'forge-manifest/v1', name);
+		assert.match(config.name, /-template$/, name);
+		assert.equal(config.engine, undefined, name);
+		assert.notEqual(config.template, true, name);
+		assert.equal(config.kernel, undefined, name);
+		assert.equal(config.firmware, 'bios', name);
+		assert.deepEqual(config.media, [], name);
+
+		const validated = vnext.validateManifest(config, { base });
+		assert.equal(validated.valid, true, `${name}: ${validated.errors.join('; ')}`);
+		assert.equal(validateJsonSchema(schema, config).valid, true, `${name} must pass manifest.schema.json`);
+
+		await assert.rejects(
+			vnext.create({ manifest: config, baseUrl: base.href }),
+			(err) => err instanceof vnext.errors.ForgeManifestError
+				&& err.message.includes(config.name)
+				&& /is an unbootable template and cannot be started/.test(err.message)
+				&& /copy it, add a boot source, and remove the "-template" suffix from name/.test(err.message),
+			`${name} must not be startable`,
+		);
+	}
+
+	const schemaInvalid = {
+		schema: 'forge-manifest/v1', name: 'no-boot', memory: 134217728,
+		firmware: 'bios', media: [],
+	};
+	const validatedInvalid = vnext.validateManifest(schemaInvalid, { base });
+	assert.equal(validatedInvalid.valid, false);
+	assert.match(validatedInvalid.errors[0], /needs a boot source.*only unbootable templates named "\*-template" are exempt/);
+	const schemaResult = validateJsonSchema(schema, schemaInvalid);
+	assert.equal(schemaResult.valid, false, 'manifest.schema.json must reject ordinary manifest without boot source');
+	assert.ok(schemaResult.errors.some((error) => /name/.test(error)), schemaResult.errors.join('; '));
+
+	// Suffix must be exactly "-template" and template:true stays rejected.
+	const wrongSuffix = { ...schemaInvalid, name: 'template-extra' };
+	assert.equal(vnext.validateManifest(wrongSuffix, { base }).valid, false);
+	assert.equal(validateJsonSchema(schema, wrongSuffix).valid, false);
+	const templateFlag = {
+		schema: 'forge-manifest/v1', name: 'blank-template', memory: 134217728,
+		firmware: 'bios', media: [], template: true,
+	};
+	assert.equal(vnext.validateManifest(templateFlag, { base }).valid, false);
+	assert.match(vnext.validateManifest(templateFlag, { base }).errors[0], /template must be false or omitted/);
+	assert.equal(validateJsonSchema(schema, templateFlag).valid, false);
 });
 
 test('reference Linux guest also writes to the VGA console', async () => {
@@ -235,6 +335,7 @@ test('static distribution has required public URLs', async () => {
 		'systems/manifest.schema.json', 'systems/efi-shell-canvas-vga.vnext.json',
 		'machine/eos.wasm', 'machine/eos.js', 'machine/eos-host.js',
 		'systems/linux.json', 'systems/freebsd.json', 'systems/windows.json', 'systems/efi-shell.json',
+		'systems/efi-shell-uboot.json', 'systems/efi-shell-canvas-vga.json',
 		'systems/efi-shell-uboot-qfw-probe.json', 'systems/schema.json', 'docs/index.html', 'LICENSE.txt', 'THIRD-PARTY.md',
 		'examples/forge/index.html', 'examples/forge/README.md',
 	]) {
@@ -263,7 +364,7 @@ test('example pages use the vnext public SDK, not the internal host API', async 
 	assert.equal(esmExample, source, 'dist example must match the source example');
 	assert.match(esmExample, /import Forge from '\/forge\.js'/);
 	assert.match(esmExample, /Forge\.create/);
-	assert.match(esmExample, /manifest: '\/systems\/efi-shell-canvas-vga\.vnext\.json'/);
+	assert.match(esmExample, /manifest: '\/systems\/linux\.json'/);
 	assert.match(esmExample, /vm\.on\('',/);
 	assert.match(esmExample, /vm\.serial\.send\(/);
 	assert.match(esmExample, /vm\.display\.mount\(/);
@@ -273,6 +374,7 @@ test('example pages use the vnext public SDK, not the internal host API', async 
 	assert.doesNotMatch(esmExample, /\/src\//);
 	assert.doesNotMatch(esmExample, /\/lib\/host/);
 	assert.doesNotMatch(esmExample, /uboot-qfw-probe/);
+	assert.doesNotMatch(esmExample, /efi-shell-canvas-vga\.vnext/);
 });
 
 test('QEMU module config gives pthread workers an absolute main module URL', async () => {
@@ -536,8 +638,12 @@ test('distributed notice keeps the full QEMU GPLv2/source notice', async () => {
 	assert.match(notice, /0ef7b4e2814b231705d8371dd7997f5b72e70baf/);
 });
 
-test('default EFI shell system uses Das U-Boot ROM and no OVMF pflash fields', async () => {
+test('default EFI shell system uses Das U-Boot ROM, forge-manifest/v1 and no OVMF pflash fields', async () => {
 	const config = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', 'efi-shell.json'), 'utf8'));
+	const vnext = await getForgeVNext();
+	const schema = await readManifestSchema();
+	assert.equal(config.schema, 'forge-manifest/v1');
+	assert.equal(config.engine, undefined);
 	assert.equal(config.firmware, 'uefi');
 	assert.equal(config.uefi?.backend, 'u-boot');
 	assert.equal(config.uefi?.rom, '../machine/firmware/u-boot-x86_64.rom');
@@ -550,7 +656,9 @@ test('default EFI shell system uses Das U-Boot ROM and no OVMF pflash fields', a
 	assert.equal(config.ovmfVars, undefined);
 	assert.equal(config.uefi?.code, undefined);
 	assert.equal(config.uefi?.vars, undefined);
-	const result = Forge.validateSystem(config, { base: new URL('https://forge.launchpage.pl/systems/') });
+	const schemaResult = validateJsonSchema(schema, config);
+	assert.equal(schemaResult.valid, true, schemaResult.errors.join('; '));
+	const result = vnext.validateManifest(config, { base: new URL('https://forge.launchpage.pl/systems/') });
 	assert.equal(result.valid, true, result.errors.join('; '));
 });
 
@@ -761,6 +869,10 @@ test('QEMU keyboard_send_text queues raw byte views without re-encoding', () => 
 
 test('QFW probe system boots EFI Shell from the fw_cfg kernel without block media', async () => {
 	const config = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', 'efi-shell-uboot-qfw-probe.json'), 'utf8'));
+	const vnext = await getForgeVNext();
+	const schema = await readManifestSchema();
+	assert.equal(config.schema, 'forge-manifest/v1');
+	assert.equal(config.engine, undefined);
 	assert.equal(config.name, 'efi-shell-uboot-qfw-probe');
 	assert.equal(config.firmware, 'uefi');
 	assert.equal(config.uefi?.backend, 'u-boot');
@@ -768,7 +880,8 @@ test('QFW probe system boots EFI Shell from the fw_cfg kernel without block medi
 	assert.equal(config.kernel, '../machine/firmware/shellx64-bzimage.bin');
 	assert.equal(config.media, undefined);
 	assert.equal(config.template, undefined);
-	const result = Forge.validateSystem(config, { base: new URL('https://forge.launchpage.pl/systems/') });
+	assert.equal(validateJsonSchema(schema, config).valid, true);
+	const result = vnext.validateManifest(config, { base: new URL('https://forge.launchpage.pl/systems/') });
 	assert.equal(result.valid, true, result.errors.join('; '));
 });
 

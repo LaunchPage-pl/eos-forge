@@ -4,16 +4,21 @@ All exported functions use 32-bit C integers and UTF-8 strings. Pointers are
 addresses in the Emscripten module heap. The C3 source in `src/api.c3` is the
 authority; this document is the host contract.
 
-There are **two distinct config schemas**:
+There are **three distinct config schemas**:
 
 - the **internal core config** below (`version: 1`, snake_case keys) is passed
   to `eos_config_validate()` / `eos_machine_create()`. The Forge SDK builds it
-  internally from a validated system file and forces all engine/WASM paths to
+  internally from a validated manifest and forces all engine/WASM paths to
   the SDK's `/machine/` origin;
-- the **public system schema** `forge-system/v1` (camelCase keys) is what
-  websites and `/systems/*.json` files use. Its canonical machine-readable form
-  is [`systems/schema.json`](../systems/schema.json), and it is documented in
-  the [public SDK docs](index.html#custom).
+- the **public vNext manifest schema** `forge-manifest/v1` (camelCase keys) is
+  what websites and published `/systems/*.json` files use with `/forge.js`.
+  Its canonical machine-readable form is
+  [`systems/manifest.schema.json`](../systems/manifest.schema.json), and it is
+  documented in the [public SDK docs](index.html#custom);
+- the **legacy compatibility schema** `forge-system/v1` is kept only for
+  `/forge.legacy.js` (`js/forge-runtime.js`) and
+  [`systems/schema.json`](../systems/schema.json). It is rejected by the vNext
+  SDK with a migration error.
 
 The P0 `Forge.diagnostics` layer is additive: it observes the keyboard path from
 JS/native probes and does not add or change any WASM export in this ABI. See
@@ -124,10 +129,11 @@ and is the only place that knows the layout.
 }
 ```
 
-In the public `forge-system/v1` system JSON, `display.backend` is also accepted:
-`"sdl"` (default) enables the SDL2 canvas framebuffer, and `"none"` disables the
-canvas backend for a serial-only guest (serial console only). The internal core
-config above has no `display.backend` field.
+In the public `forge-manifest/v1` manifest (and the legacy `forge-system/v1`
+config), `display.backend` is also accepted: `"sdl"` (default) enables the SDL2
+canvas framebuffer, and `"none"` disables the canvas backend for a serial-only
+guest (serial console only). The internal core config above has no
+`display.backend` field.
 
 The development host API boots headless with `-nographic`, so guest output
 arrives through `serial` events. The published SDK artifact is built with
@@ -145,9 +151,13 @@ Media types: `fda`, `fdb`, `cdrom`, `hda`, `hdb`, `bzimage`, `initrd`,
 not fail validation. The optional `comment` string is explicitly accepted for
 human notes in example configs and produces no warning.
 
-The public `forge-system/v1` schema is stricter: unknown keys are rejected,
-URLs must be HTTPS (loopback HTTP allowed), `firmware` accepts `auto`, `bios` or
-`uefi`, and resource downloads are size-bounded.
+The public `forge-manifest/v1` manifest schema (and the legacy `forge-system/v1`
+schema) is stricter: unknown keys are rejected, URLs must be HTTPS (loopback
+HTTP allowed), `firmware` accepts `bios` or `uefi`, and resource downloads are
+size-bounded. A manifest without a boot source is accepted only as an
+unbootable template whose `name` ends with `-template`; `Forge.validateManifest`
+allows it, `Forge.create` rejects it with a clear error, and `template: true`
+is always rejected.
 
 ### Firmware selection
 

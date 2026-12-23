@@ -24,8 +24,8 @@ flowchart TB
 
 | Document | Contents |
 | --- | --- |
-| [../examples/forge/](../examples/forge/README.md) | Working example: canvas EFI Shell demo with the public SDK. |
-| [index.html](index.html) | Public Forge documentation: `window.Forge` API, system JSON, limitations. |
+| [examples/forge/](../examples/forge/README.md) | Working example: canvas Linux guest demo with the public SDK. |
+| [index.html](index.html) | Public Forge documentation: `window.Forge` API, manifest JSON, limitations. |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Building `dist/`, HTTP headers, CORS/COOP/COEP, HTTPS. |
 | [../THIRD-PARTY.md](../THIRD-PARTY.md) | Canonical licensing notice: QEMU GPLv2, GPLv3 conflict, source availability. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | C3 core ↔ JS host ↔ QEMU WASM ↔ guest architecture, Mermaid diagrams. |
