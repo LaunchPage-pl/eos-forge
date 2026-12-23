@@ -1,9 +1,9 @@
-# Firmware: BIOS and UEFI (U-Boot / OVMF)
+# Firmware: BIOS and UEFI (Das U-Boot)
 
-This document describes two independent firmware paths in eos-forge and the
+This document describes the two firmware paths in eos-forge and the
 currently verified state of U-Boot x86_64 boot in QEMU WASM. Das U-Boot is the
-**default UEFI firmware for EFI Shell**; OVMF remains an alternative
-compatibility backend.
+**only UEFI firmware**; OVMF pflash has been removed from the contract,
+validation, runtime, assets and distribution.
 
 ## 1. Architecture (no separate runtimes)
 
@@ -13,21 +13,23 @@ system JSON — there is no separate runtime for BIOS and UEFI.
 | `firmware` | Firmware source | How QEMU loads it | Notes |
 | --- | --- | --- | --- |
 | `bios` | SeaBIOS (`pc-bios/bios-256k.bin`) | `-bios` | Existing, working path. Unchanged. |
-| `uefi` + `uefi.backend: "u-boot"` | `u-boot-x86_64.rom` | `-bios` | Default UEFI path for EFI Shell (U-Boot EFI loader). |
-| `uefi` + `uefi.backend: "ovmf"` | `OVMF_CODE.fd` + `OVMF_VARS.fd` | `-drive if=pflash` | Reference UEFI (full compatibility, but slow in WASM/TCG). |
+| `uefi` + `uefi.backend: "u-boot"` | `u-boot-x86_64.rom` | `-bios` | Only UEFI path for EFI Shell (U-Boot EFI loader). `backend` is optional and defaults to `"u-boot"`. |
 
 The storage-free QFW variant uses `u-boot-x86_64-qfwprobe.rom` with the same
 `u-boot` backend and is described in section 5.
 
-The legacy `ovmfCode` / `ovmfVars` syntax remains supported as a pflash alias
-for `uefi.backend: "ovmf"` (backward compatibility; the OVMF path is unchanged).
+The legacy OVMF pflash fields (`uefi.backend: "ovmf"`, `uefi.code`/`uefi.vars`,
+top-level `ovmfCode`/`ovmfVars`) are no longer accepted. Both validators reject
+them with the migration error
+`OVMF backend removed; use firmware:"uefi" with uefi.rom`.
+There is no pflash option in `js/qemu-wasm-module.js`, and no `OVMF*.fd` assets
+ship in `dist/machine/firmware/`.
 
-Note that `-bios /pack/OVMF_CODE.fd` is **not** correct for this qemu-wasm build
-— OVMF must be loaded as pflash. U-Boot in `qemu-x86_64` mode, on the other hand,
-is a ROM loaded with `-bios`.
-
-`uefi.rom` is loaded into `/pack/uefi-rom.bin` and passed with `-bios`.
-Optionally, `vgabios-stdvga.bin` is attached as an option ROM.
+U-Boot in `qemu-x86_64` mode is a ROM loaded with `-bios`. Its `uefi.rom` file
+is staged into `/pack/uefi-rom.bin` and passed with `-bios`.
+Optionally, `vgabios-stdvga.bin` is attached as an option ROM. The runtime
+rejects `firmware: "uefi"` without a UEFI ROM instead of falling back to
+SeaBIOS.
 
 ### System JSON schema
 
@@ -54,24 +56,24 @@ Optionally, `vgabios-stdvga.bin` is attached as an option ROM.
 ```
 
 This is the FAT-disk EFI Shell configuration in `systems/efi-shell.json`:
-U-Boot as the default UEFI backend, a FAT superfloppy disk in `media`, and
-`transport: "modern"`. OVMF pflash is only an alternative compatibility path.
-The GPT image described in section 3 remains available for tests. This FAT-disk
-path is **not a confirmed boot**: its block-device reads fail in this qemu-wasm
-build (section 4). A working `Shell>` prompt is confirmed on the separate
-storage-free QFW serial path (section 5).
+U-Boot as the only UEFI backend, a FAT superfloppy disk in `media`, and
+`transport: "modern"`. The GPT image described in section 3 remains available
+for tests. This FAT-disk path is **not a confirmed boot**: its block-device
+reads fail in this qemu-wasm build (section 4). A working `Shell>` prompt is
+confirmed on the separate storage-free QFW serial path (section 5).
 
 Validation (`forge-system/v1` in `js/forge-runtime.js` + `systems/schema.json`):
 
-- `firmware: "uefi"` requires **either** `uefi.rom` (U-Boot) **or** the pair
-  `uefi.code` + `uefi.vars` / `ovmfCode` + `ovmfVars` (OVMF).
-- `uefi.rom` must not be mixed with pflash fields.
-- `ovmfCode` and `ovmfVars` must appear together.
+- `firmware: "uefi"` requires `uefi.rom` (Das U-Boot); `uefi.backend`, if
+  present, must be `"u-boot"`.
 - A `firmware` value other than `uefi` must not contain UEFI fields.
-- A system cannot inject engine/executable URLs — the SDK owns the URLs under
+- The removed OVMF fields (`uefi.backend: "ovmf"`, `uefi.code`, `uefi.vars`,
+  top-level `ovmfCode`/`ovmfVars`) are rejected with the migration error
+  `OVMF backend removed; use firmware:"uefi" with uefi.rom`.
+- A system cannot inject engine/executable URLs - the SDK owns the URLs under
   `/machine/`.
 - Optional `media[].interface` accepts `"virtio"` (default, no change to the
-  SeaBIOS/OVMF/Linux paths) or `"ide"`. IDE mode is for U-Boot `load ide ...`
+  SeaBIOS/Linux paths) or `"ide"`. IDE mode is for U-Boot `load ide ...`
   diagnostics and is not required for ordinary systems.
 - Optional `media[].transport` accepts `"transitional"` (default, equivalent to
   the existing `-drive if=virtio`) or `"modern"`. Mode `"modern"` emits an
@@ -188,7 +190,8 @@ before `vm.start()`):
   on VGA (booting in WASM/TCG takes much longer than in native QEMU).
 - The ROM build script and the EFI image build script are reproducible and
   record the commit and SHA256 in metadata.
-- SeaBIOS and OVMF (pflash) remain untouched.
+- SeaBIOS remains untouched; OVMF pflash was removed from the contract,
+  runtime and distributed assets.
 - Optional `media[].interface: "ide"` validates correctly and generates
   `-drive if=ide,...` (covered by a unit test); the default `virtio` is
   unchanged.

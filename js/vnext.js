@@ -8,6 +8,7 @@
 
 const VERSION = '2.0.0-vnext';
 const SCHEMA_ID = 'forge-manifest/v1';
+const OVMF_REMOVED_ERROR = 'OVMF backend removed; use firmware:"uefi" with uefi.rom';
 // Runtime assets belong to the SDK origin, never to the untrusted manifest.
 const SDK_BASE = (() => {
 	try { return new URL('./', import.meta.url).href; }
@@ -98,7 +99,11 @@ function validateManifest(input, baseUrl) {
 	if (input.schema !== SCHEMA_ID) throw new ForgeManifestError(`Manifest schema must be "${SCHEMA_ID}"`);
 	if (input.engine !== undefined) throw new ForgeManifestError('Manifest must not contain "engine" (Q2; use options.backend)');
 	if (input.system !== undefined) throw new ForgeManifestError('Manifest must not contain "system"; use top-level manifest (Q3)');
-	const allowed = new Set(['schema','name','description','notes','memory','template','bootOrder','firmware','uefi','kernel','initrd','cmdline','ovmfCode','ovmfVars','media','display','input']);
+	if (input.ovmfCode !== undefined || input.ovmfVars !== undefined) throw new ForgeManifestError(OVMF_REMOVED_ERROR);
+	if (isPlainObject(input.uefi) && (input.uefi.backend === 'ovmf' || input.uefi.code !== undefined || input.uefi.vars !== undefined)) {
+		throw new ForgeManifestError(OVMF_REMOVED_ERROR);
+	}
+	const allowed = new Set(['schema','name','description','notes','memory','template','bootOrder','firmware','uefi','kernel','initrd','cmdline','media','display','input']);
 	for (const key of Object.keys(input)) if (!allowed.has(key)) throw new ForgeManifestError(`Manifest contains unknown key "${key}"`);
 	if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 63) {
 		throw new ForgeManifestError('Manifest "name" is required (1..63 characters)');
@@ -131,14 +136,22 @@ function validateManifest(input, baseUrl) {
 	// manifest's base URL (or explicit baseUrl for inline object manifests).
 	const base = baseUrl || 'http://localhost/';
 	const resource = (spec, label) => { safeUrl(spec, base, label); };
-	for (const key of ['kernel', 'initrd', 'ovmfCode', 'ovmfVars']) {
+	for (const key of ['kernel', 'initrd']) {
 		if (manifest[key] !== undefined) resource(manifest[key], `manifest.${key}`);
 	}
 	if (manifest.uefi !== undefined) {
 		if (!isPlainObject(manifest.uefi)) throw new ForgeManifestError('Manifest "uefi" must be an object');
 		for (const key of Object.keys(manifest.uefi)) {
-			if (!['backend','rom','code','vars'].includes(key)) throw new ForgeManifestError(`Manifest uefi contains unknown key "${key}"`);
-			if (['rom','code','vars'].includes(key)) resource(manifest.uefi[key], `manifest.uefi.${key}`);
+			if (!['backend','rom'].includes(key)) throw new ForgeManifestError(`Manifest uefi contains unknown key "${key}"`);
+			if (key === 'rom') resource(manifest.uefi[key], 'manifest.uefi.rom');
+		}
+		if (manifest.uefi.backend !== undefined && manifest.uefi.backend !== 'u-boot') {
+			throw new ForgeManifestError('Manifest uefi.backend must be "u-boot"');
+		}
+	}
+	if (manifest.firmware === 'uefi') {
+		if (!isPlainObject(manifest.uefi) || typeof manifest.uefi.rom !== 'string' || manifest.uefi.rom.length === 0) {
+			throw new ForgeManifestError(`Manifest firmware "uefi" requires "uefi.rom" (${OVMF_REMOVED_ERROR})`);
 		}
 	}
 	if (manifest.media !== undefined) {
@@ -188,16 +201,12 @@ function toEngineConfig(manifest, baseUrl) {
 		})),
 	};
 	if (config.firmware === 'uefi') {
-		if (manifest.uefi?.rom) {
-			config.uefi_rom = resolve(manifest.uefi.rom);
-			config.uefi_backend = manifest.uefi.backend || 'u-boot';
-			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
-		} else {
-			config.uefi_backend = manifest.uefi?.backend || 'ovmf';
-			if (manifest.ovmfCode) config.ovmf_code = resolve(manifest.ovmfCode);
-			if (manifest.ovmfVars) config.ovmf_vars = resolve(manifest.ovmfVars);
-			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
+		if (!manifest.uefi?.rom) {
+			throw new ForgeManifestError(`Manifest firmware "uefi" requires "uefi.rom" (${OVMF_REMOVED_ERROR})`);
 		}
+		config.uefi_rom = resolve(manifest.uefi.rom);
+		config.uefi_backend = manifest.uefi.backend || 'u-boot';
+		config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
 	} else {
 		config.bios = new URL('pc-bios/bios-256k.bin', machine).href;
 		config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;

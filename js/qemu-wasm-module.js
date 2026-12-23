@@ -462,6 +462,12 @@ export default class QemuMachine {
 			args.push('-nographic');
 		}
 
+		if (o.ovmf_code?.url || o.ovmf_vars?.url) {
+			throw new Error('OVMF backend removed; use firmware:"uefi" with uefi.rom');
+		}
+		if (o.firmware === 'uefi' && !o.uefi_rom?.url) {
+			throw new Error('firmware "uefi" requires a UEFI ROM (uefi_rom); OVMF pflash removed; use firmware:"uefi" with uefi.rom');
+		}
 		if (o.uefi_rom?.url) {
 			// ROM-style UEFI firmware (e.g. Das U-Boot qemu-x86_64 bare mode).
 			// Loaded via -bios like SeaBIOS, but without SeaBIOS pc-bios ROMs.
@@ -469,23 +475,6 @@ export default class QemuMachine {
 				maxBytes: ASSET_LIMITS.firmware,
 			});
 			args.push('-bios', joinPath(PACK_DIR, 'uefi-rom.bin'));
-		} else if (o.ovmf_code?.url) {
-			await this._fetch(o.ovmf_code.url, joinPath(PACK_DIR, 'OVMF_CODE.fd'), files, {
-				maxBytes: ASSET_LIMITS.firmware,
-			});
-			if (o.ovmf_vars?.url) {
-				await this._fetch(o.ovmf_vars.url, joinPath(PACK_DIR, 'OVMF_VARS.fd'), files, {
-					maxBytes: ASSET_LIMITS.firmware,
-				});
-				// OVMF must be loaded as pflash drives. Using -bios with an OVMF
-				// image fails on this QEMU build ("could not load PC BIOS").
-				args.push('-drive', `if=pflash,format=raw,readonly=on,file=${joinPath(PACK_DIR, 'OVMF_CODE.fd')}`);
-				args.push('-drive', `if=pflash,format=raw,file=${joinPath(PACK_DIR, 'OVMF_VARS.fd')}`);
-			} else {
-				// Fallback: load as readonly pflash without a writable vars store.
-				// Some OVMF builds can boot this way into the EFI Shell.
-				args.push('-drive', `if=pflash,format=raw,readonly=on,file=${joinPath(PACK_DIR, 'OVMF_CODE.fd')}`);
-			}
 		}
 		if (o.bios?.url) {
 			await this._fetch(o.bios.url, joinPath(PACK_DIR, 'bios-256k.bin'), files, {

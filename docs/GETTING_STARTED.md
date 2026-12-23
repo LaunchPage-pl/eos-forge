@@ -145,11 +145,12 @@ Ready-made configuration:
 - `examples/basic/config.json` — the basic QEMU WASM example.
 
 For EFI Shell, use the U-Boot UEFI path described in [FIRMWARE.md](FIRMWARE.md):
-`firmware: "uefi"` with `uefi.rom`. Das U-Boot is the default UEFI backend; OVMF
-pflash (`uefi.backend: "ovmf"`) is an alternative compatibility path. The QFW
-serial path (`systems/efi-shell-uboot-qfw-probe.json`) has a confirmed `Shell>`
-prompt and a real `ver` command in the browser. The FAT-disk prompt and keyboard
-input from a mounted canvas to the guest PS/2 driver are **not yet verified**.
+`firmware: "uefi"` with `uefi.rom`. Das U-Boot is the only UEFI backend; OVMF
+pflash (`uefi.backend: "ovmf"`, `uefi.code`/`uefi.vars`, `ovmfCode`/`ovmfVars`)
+was removed and is rejected with a migration error. The QFW serial path
+(`systems/efi-shell-uboot-qfw-probe.json`) has a confirmed `Shell>` prompt and
+a real `ver` command in the browser. The FAT-disk prompt and keyboard input
+from a mounted canvas to the guest PS/2 driver are **not yet verified**.
 
 ### Reading files from JS (runtime only, not the guest filesystem)
 

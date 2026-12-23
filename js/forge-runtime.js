@@ -16,6 +16,7 @@ function createForge(entryUrl) {
 
 	const VERSION = '1.0.0';
 	const SCHEMA_ID = 'forge-system/v1';
+	const OVMF_REMOVED_ERROR = 'OVMF backend removed; use firmware:"uefi" with uefi.rom';
 	const SYSTEM_MAX_BYTES = 256 * 1024;
 	const DEFAULT_TIMEOUT_MS = 30_000;
 	const RESOURCE_LIMITS = Object.freeze({
@@ -242,52 +243,39 @@ function createForge(entryUrl) {
 		if (raw.kernel !== undefined) stringField(errors, raw.kernel, 'kernel', { max: 2048 });
 		if (raw.initrd !== undefined) stringField(errors, raw.initrd, 'initrd', { max: 2048 });
 
-		// UEFI firmware can be provided either as a ROM-style image (e.g. U-Boot,
-		// loaded via -bios) or as an OVMF pflash pair. Legacy top-level ovmfCode/
-		// ovmfVars are accepted as aliases for OVMF pflash.
+		// UEFI firmware is a ROM-style image (e.g. Das U-Boot) loaded via -bios.
+		// OVMF pflash is removed; its old fields are rejected with an explicit
+		// migration error instead of being accepted or silently ignored.
 		let uefi = null;
+		const usesOvmf = raw.ovmfCode !== undefined || raw.ovmfVars !== undefined;
+		let hasOvmfFields = usesOvmf;
 		if (raw.uefi !== undefined) {
 			if (!isPlainObject(raw.uefi)) {
 				errors.push("'uefi' must be an object");
 			} else {
+				if (raw.uefi.backend === 'ovmf' || raw.uefi.code !== undefined || raw.uefi.vars !== undefined) {
+					hasOvmfFields = true;
+				}
 				const extras = Object.keys(raw.uefi).filter((key) => !['backend', 'rom', 'code', 'vars'].includes(key));
 				if (extras.length) errors.push(`'uefi' has unknown keys: ${extras.join(', ')}`);
-				if (raw.uefi.backend !== undefined && !['u-boot', 'ovmf'].includes(raw.uefi.backend)) {
-					errors.push("'uefi.backend' must be 'u-boot' or 'ovmf'");
+				if (raw.uefi.backend !== undefined && raw.uefi.backend !== 'u-boot' && raw.uefi.backend !== 'ovmf') {
+					errors.push("'uefi.backend' must be 'u-boot'");
 				}
 				if (raw.uefi.rom !== undefined) stringField(errors, raw.uefi.rom, 'uefi.rom', { max: 2048 });
 				if (raw.uefi.code !== undefined) stringField(errors, raw.uefi.code, 'uefi.code', { max: 2048 });
 				if (raw.uefi.vars !== undefined) stringField(errors, raw.uefi.vars, 'uefi.vars', { max: 2048 });
-				uefi = {
-					backend: raw.uefi.backend,
-					rom: raw.uefi.rom,
-					code: raw.uefi.code,
-					vars: raw.uefi.vars,
-				};
+				uefi = { backend: raw.uefi.backend, rom: raw.uefi.rom };
 			}
 		}
-
-		// Back-compat aliases.
+		if (hasOvmfFields) errors.push(OVMF_REMOVED_ERROR);
 		if (raw.ovmfCode !== undefined) stringField(errors, raw.ovmfCode, 'ovmfCode', { max: 2048 });
 		if (raw.ovmfVars !== undefined) stringField(errors, raw.ovmfVars, 'ovmfVars', { max: 2048 });
-		const ovmfCode = uefi?.code || raw.ovmfCode;
-		const ovmfVars = uefi?.vars || raw.ovmfVars;
 		const uefiRom = uefi?.rom;
 
-		if (raw.firmware === 'uefi') {
-			const hasRom = typeof uefiRom === 'string';
-			const hasOvmf = typeof ovmfCode === 'string' && typeof ovmfVars === 'string';
-			if (!hasRom && !hasOvmf) {
-				errors.push("'firmware' 'uefi' requires either 'uefi.rom' (U-Boot/ROM firmware) or OVMF pflash ('uefi.code'+'uefi.vars' or 'ovmfCode'+'ovmfVars')");
-			}
-			if (uefiRom !== undefined && (ovmfCode !== undefined || ovmfVars !== undefined)) {
-				errors.push("use either 'uefi.rom' or OVMF pflash fields, not both");
-			}
-			if ((typeof ovmfCode === 'string') !== (typeof ovmfVars === 'string')) {
-				errors.push("OVMF pflash requires both code and vars");
-			}
+		if (raw.firmware === 'uefi' && typeof uefiRom !== 'string') {
+			errors.push(`'firmware' 'uefi' requires 'uefi.rom' (${OVMF_REMOVED_ERROR})`);
 		}
-		if (raw.firmware !== 'uefi' && (uefi !== null || raw.ovmfCode !== undefined || raw.ovmfVars !== undefined)) {
+		if (raw.firmware !== 'uefi' && (uefi !== null || hasOvmfFields)) {
 			errors.push("UEFI firmware fields require 'firmware' to be 'uefi'");
 		}
 
@@ -349,7 +337,7 @@ function createForge(entryUrl) {
 
 		const allowed = [
 			'schema', 'name', 'description', 'notes', 'engine', 'memory', 'template',
-			'bootOrder', 'firmware', 'uefi', 'cmdline', 'kernel', 'initrd', 'ovmfCode', 'ovmfVars', 'media', 'display',
+			'bootOrder', 'firmware', 'uefi', 'cmdline', 'kernel', 'initrd', 'media', 'display',
 		];
 		const extraKeys = Object.keys(raw).filter((key) => !allowed.includes(key));
 		if (extraKeys.length) {
@@ -365,7 +353,7 @@ function createForge(entryUrl) {
 		// Validate URL syntax here as well so bad configs fail before download.
 		for (const [label, spec] of [
 			['kernel', raw.kernel], ['initrd', raw.initrd],
-			['uefi.rom', uefi?.rom], ['uefi.code', ovmfCode], ['uefi.vars', ovmfVars],
+			['uefi.rom', uefi?.rom],
 			...media.map((entry, i) => [`media[${i}].url`, entry.url]),
 		]) {
 			if (typeof spec !== 'string') continue;
@@ -391,16 +379,12 @@ function createForge(entryUrl) {
 				bootOrder: raw.bootOrder || 'auto',
 				firmware: raw.firmware || 'bios',
 				uefi: raw.firmware === 'uefi' ? {
-					backend: uefi?.backend || (typeof uefiRom === 'string' ? 'u-boot' : 'ovmf'),
+					backend: uefi?.backend || 'u-boot',
 					rom: uefiRom,
-					code: ovmfCode,
-					vars: ovmfVars,
 				} : undefined,
 				cmdline: raw.cmdline || '',
 				kernel: raw.kernel,
 				initrd: raw.initrd,
-				ovmfCode,
-				ovmfVars,
 				media,
 				display,
 			},
@@ -434,21 +418,15 @@ function createForge(entryUrl) {
 			})),
 		};
 		if (system.firmware === 'uefi') {
-			// UEFI can be provided as a ROM-style firmware (e.g. Das U-Boot, loaded
-			// via -bios) or as an OVMF pflash pair. ROM mode is preferred for
-			// lightweight EFI shell/boot scenarios.
-			if (system.uefi?.rom) {
-				config.uefi_rom = resolve(system.uefi.rom);
-				config.uefi_backend = system.uefi.backend || 'u-boot';
-				// Expose VGA BIOS/option ROMs; U-Boot on QEMU x86 may use stdvga.
-				config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
-			} else {
-				config.uefi_backend = system.uefi?.backend || 'ovmf';
-				if (system.ovmfCode) config.ovmf_code = resolve(system.ovmfCode);
-				if (system.ovmfVars) config.ovmf_vars = resolve(system.ovmfVars);
-				// OVMF uses its own GOP/VGA drivers; stdvga ROM is still exposed.
-				config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
+			// UEFI is provided as a ROM-style firmware (e.g. Das U-Boot, loaded
+			// via -bios). Never fall back to SeaBIOS or OVMF pflash.
+			if (!system.uefi?.rom) {
+				throw new ForgeConfigError(`'firmware' 'uefi' requires 'uefi.rom' (${OVMF_REMOVED_ERROR})`);
 			}
+			config.uefi_rom = resolve(system.uefi.rom);
+			config.uefi_backend = system.uefi.backend || 'u-boot';
+			// Expose VGA BIOS/option ROMs; U-Boot on QEMU x86 may use stdvga.
+			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;
 		} else {
 			config.bios = new URL('pc-bios/bios-256k.bin', machine).href;
 			config.vga_bios = new URL('pc-bios/vgabios-stdvga.bin', machine).href;

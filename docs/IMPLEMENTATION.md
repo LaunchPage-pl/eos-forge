@@ -48,8 +48,8 @@ GPLv2 distribution obligations and the GPLv2/GPLv3 compatibility conflict.
   serial console when given any other element.
 - Config validation covers version, name, power-of-two memory, display mode,
   boot order, media types and unknown keys. There is no top-level `backend`
-  setting — QEMU WASM is always selected. The public schema accepts `uefi`
-  with `uefi.rom` (Das U-Boot) or an OVMF pflash pair, and rejects unknown keys
+  setting - QEMU WASM is always selected. The public schema accepts `uefi`
+  with `uefi.rom` (Das U-Boot) and rejects unknown keys, removed OVMF fields
   and unsafe resource URLs outright.
 - Events are serialized by the core as `type|code|message` and delivered to
   named JS callbacks (`ready`, `warning`, `error`, `state`, `boot`, `display`,
@@ -66,9 +66,9 @@ GPLv2 distribution obligations and the GPLv2/GPLv3 compatibility conflict.
   kernel/initrd 64 MiB, media 512 MiB, 30-second timeout, HTTPS-only URLs
   (loopback HTTP allowed for local development).
 - `firmware: "bios"` selects the SeaBIOS path. `firmware: "uefi"` is accepted by
-  the C3 validator and the public Forge schema. With `uefi.rom` it loads Das
-  U-Boot, the default UEFI firmware for EFI Shell; an OVMF pflash pair remains
-  an alternative compatibility path. The QFW serial path
+  the C3 validator and the public Forge schema only with `uefi.rom`, which loads
+  Das U-Boot, the only UEFI firmware for EFI Shell. OVMF pflash was removed and
+  its legacy fields are rejected with a migration error. The QFW serial path
   (`systems/efi-shell-uboot-qfw-probe.json`) has a confirmed `Shell>` prompt and
   a real `ver` command. The FAT-disk path and canvas keyboard input remain
   unverified; see [FIRMWARE.md](FIRMWARE.md).
@@ -178,8 +178,8 @@ side so the browser can reach it. See [GETTING_STARTED.md](GETTING_STARTED.md).
   end-to-end (see [INSPECTOR.md](INSPECTOR.md)).
 - There is no generic guest filesystem access and no 9p bridge. `readdir()` and
   `getFile()` always reject with `ForgeUnsupportedError`.
-- Das U-Boot UEFI boot is the default path for EFI Shell (`uefi.rom`); OVMF
-  pflash is an alternative. The QFW serial path has a confirmed `Shell>` prompt
+- Das U-Boot UEFI boot is the only UEFI path for EFI Shell (`uefi.rom`); OVMF
+  pflash was removed. The QFW serial path has a confirmed `Shell>` prompt
   and `ver` command; the FAT-disk prompt and canvas keyboard remain unverified;
   see [FIRMWARE.md](FIRMWARE.md).
 - Networking, audio, VirtIO GPU and save/restore are not exposed by the host

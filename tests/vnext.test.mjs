@@ -108,6 +108,60 @@ test('validateManifest accepts object and URL forms and rejects legacy fields', 
 	}
 });
 
+test('validateManifest rejects removed OVMF backend and pflash fields with migration error', async () => {
+	const migration = /OVMF backend removed; use firmware:"uefi" with uefi\.rom/;
+	const cases = [
+		['backend ovmf', { ...VALID_MANIFEST, uefi: { backend: 'ovmf', rom: '/machine/firmware/u-boot.rom' } }],
+		['uefi.code and uefi.vars', { ...VALID_MANIFEST, uefi: { code: '/machine/firmware/OVMF_CODE.fd', vars: '/machine/firmware/OVMF_VARS.fd' } }],
+		['uefi.code with rom', { ...VALID_MANIFEST, uefi: { backend: 'u-boot', rom: '/machine/firmware/u-boot.rom', code: '/machine/firmware/OVMF_CODE.fd' } }],
+		['uefi.vars with rom', { ...VALID_MANIFEST, uefi: { backend: 'u-boot', rom: '/machine/firmware/u-boot.rom', vars: '/machine/firmware/OVMF_VARS.fd' } }],
+		['top-level ovmfCode and ovmfVars', { ...VALID_MANIFEST, ovmfCode: '/machine/firmware/OVMF_CODE.fd', ovmfVars: '/machine/firmware/OVMF_VARS.fd' }],
+		['top-level ovmfCode', { ...VALID_MANIFEST, ovmfCode: '/machine/firmware/OVMF_CODE.fd' }],
+	];
+	for (const [label, manifest] of cases) {
+		const result = Forge.validateManifest(manifest);
+		assert.equal(result.valid, false, label);
+		assert.ok(result.errors.every((error) => migration.test(error)), `${label}: ${result.errors.join('; ')}`);
+	}
+
+	const missingRom = Forge.validateManifest({ ...VALID_MANIFEST, uefi: { backend: 'u-boot' } });
+	assert.equal(missingRom.valid, false);
+	assert.match(missingRom.errors[0], /uefi\.rom/);
+	assert.match(missingRom.errors[0], migration);
+
+	const missingUefi = Forge.validateManifest({ ...VALID_MANIFEST, uefi: undefined });
+	assert.equal(missingUefi.valid, false);
+	assert.match(missingUefi.errors[0], /uefi\.rom/);
+
+	const badBackend = Forge.validateManifest({ ...VALID_MANIFEST, uefi: { backend: 'tianocore', rom: '/machine/firmware/u-boot.rom' } });
+	assert.equal(badBackend.valid, false);
+	assert.match(badBackend.errors[0], /u-boot/);
+
+	for (const manifest of cases.map(([, value]) => value)) {
+		await assert.rejects(Forge.create({ manifest }), migration);
+	}
+	await assert.rejects(
+		Forge.create({ manifest: { ...VALID_MANIFEST, uefi: { backend: 'u-boot' } } }),
+		migration,
+	);
+});
+
+test('manifest schema drops OVMF fields and requires uefi.rom for firmware uefi', async () => {
+	for (const rel of ['systems/manifest.schema.json', path.join('dist', 'systems', 'manifest.schema.json')]) {
+		const schema = JSON.parse(await fs.readFile(path.join(ROOT, rel), 'utf8'));
+		assert.deepEqual(schema.properties.uefi.properties.backend, { enum: ['u-boot'] }, `${rel}: backend enum`);
+		assert.equal(schema.properties.uefi.properties.code, undefined, `${rel}: uefi.code`);
+		assert.equal(schema.properties.uefi.properties.vars, undefined, `${rel}: uefi.vars`);
+		assert.equal(schema.properties.ovmfCode, undefined, `${rel}: ovmfCode`);
+		assert.equal(schema.properties.ovmfVars, undefined, `${rel}: ovmfVars`);
+		assert.equal(schema.properties.uefi.properties.rom?.type, 'string', `${rel}: uefi.rom`);
+		const uefiRule = schema.allOf.find((rule) => rule.if?.properties?.firmware?.const === 'uefi');
+		assert.ok(uefiRule, `${rel}: uefi firmware rule`);
+		assert.deepEqual(uefiRule.then.required, ['uefi'], `${rel}: uefi required`);
+		assert.deepEqual(uefiRule.then.properties.uefi.required, ['rom'], `${rel}: uefi.rom required`);
+	}
+});
+
 test('runtime defaults to vnext; every other value is rejected clearly', async () => {
 	const vm1 = await Forge.create({ manifest: VALID_MANIFEST });
 	assert.equal(vm1.runtime.info().runtime, 'vnext');
@@ -328,6 +382,26 @@ function makeRpcMockWorker() {
 function keyEvents(rpc) {
 	return rpc.filter((entry) => entry.msg.method === 'input.key').map((entry) => entry.msg.params);
 }
+
+test('vNext engine config maps U-Boot ROM UEFI and never maps OVMF pflash', async () => {
+	const { rpc, MockWorker } = makeRpcMockWorker();
+	const originalWorker = globalThis.Worker;
+	globalThis.Worker = MockWorker;
+	try {
+		const vm1 = await Forge.create({ manifest: VALID_MANIFEST, workerUrl: 'http://127.0.0.1/mock-vnext.worker.js' });
+		await vm1.start();
+		const start = rpc.find((entry) => entry.msg.method === 'start').msg;
+		assert.equal(start.params.engineConfig.firmware, 'uefi');
+		assert.equal(start.params.engineConfig.uefi_rom, 'http://localhost/machine/firmware/u-boot.rom');
+		assert.equal(start.params.engineConfig.uefi_backend, 'u-boot');
+		assert.equal(start.params.engineConfig.bios, undefined);
+		assert.equal(start.params.engineConfig.ovmf_code, undefined);
+		assert.equal(start.params.engineConfig.ovmf_vars, undefined);
+		await vm1.destroy();
+	} finally {
+		globalThis.Worker = originalWorker;
+	}
+});
 
 test('keyboard bridge maps every allowlisted key to input.key RPC (never serial) and sets preventDefault only for mapped keys', async () => {
 	const { rpc, MockWorker } = makeRpcMockWorker();

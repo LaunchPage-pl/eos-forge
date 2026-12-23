@@ -176,8 +176,8 @@ const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
 		<tr><td><code>name</code></td><td>1–63 characters.</td></tr>
 		<tr><td><code>memory</code></td><td>Power of two, 16 MiB–1 GiB.</td></tr>
 		<tr><td><code>bootOrder</code></td><td><code>auto</code>, <code>floppy</code>, <code>cdrom</code> or <code>hdd</code>.</td></tr>
-		<tr><td><code>firmware</code></td><td><code>auto</code>, <code>bios</code> or <code>uefi</code>. UEFI requires either <code>uefi.rom</code> (Das U-Boot) or OVMF pflash fields.</td></tr>
-		<tr><td><code>uefi</code></td><td><code>{ "backend": "u-boot", "rom": "..." }</code> for Das U-Boot, or <code>{ "backend": "ovmf", "code": "...", "vars": "..." }</code> for OVMF. Do not mix ROM and pflash fields.</td></tr>
+		<tr><td><code>firmware</code></td><td><code>auto</code>, <code>bios</code> or <code>uefi</code>. <code>uefi</code> requires <code>uefi.rom</code> (Das U-Boot ROM). Legacy OVMF pflash fields are rejected with a migration error.</td></tr>
+		<tr><td><code>uefi</code></td><td><code>{ "backend": "u-boot", "rom": "..." }</code> for Das U-Boot; <code>backend</code> is optional and defaults to <code>"u-boot"</code>, <code>rom</code> is required. OVMF pflash fields (<code>backend: "ovmf"</code>, <code>code</code>, <code>vars</code>, top-level <code>ovmfCode</code>/<code>ovmfVars</code>) were removed and are rejected.</td></tr>
 		<tr><td><code>media</code></td><td>At most 8 entries; types <code>fda</code>, <code>fdb</code>, <code>cdrom</code>, <code>hda</code>, <code>hdb</code>, <code>multiboot</code>. Optional <code>interface</code> is <code>virtio</code> (default) or <code>ide</code>; optional <code>transport</code> is <code>transitional</code> (default) or <code>modern</code>.</td></tr>
 		<tr><td><code>kernel</code>, <code>initrd</code></td><td>Optional HTTP(S) URLs for direct kernel boot.</td></tr>
 		<tr><td><code>display</code></td><td>Optional <code>width</code>/<code>height</code>/<code>depth</code> (default 1024x768x32). <code>backend</code> is <code>"sdl"</code> (default, canvas framebuffer) or <code>"none"</code> (no canvas backend; serial-console output only, e.g. a headless diagnostic system).</td></tr>
@@ -194,7 +194,7 @@ Cross-Origin-Embedder-Policy: require-corp</code></pre>
 	<p>Firefox and Safari are not verified in v1; pthread/WebAssembly support and cross-origin isolation requirements differ between them. Test on your target browsers before shipping.</p>
 	<ul>
 		<li>x86_64 guests only; canvas framebuffer with SDL2 keyboard/mouse, or a text-only serial console. No networking or 9p guest filesystem bridge.</li>
-		<li>Das U-Boot ROM can be selected as UEFI-capable firmware with <code>uefi.backend: "u-boot"</code>; OVMF pflash remains an alternative backend. The QFW serial path boots the real EFI Shell and shows a <code>Shell&gt;</code> prompt with a working <code>ver</code> command. The FAT-disk path and keyboard input from a mounted canvas to the guest PS/2 driver are not yet verified.</li>
+		<li>Das U-Boot ROM is the only UEFI firmware and is selected with <code>firmware: "uefi"</code> and <code>uefi.rom</code> (<code>uefi.backend: "u-boot"</code> is optional and default). OVMF pflash was removed and its legacy fields are rejected. The QFW serial path boots the real EFI Shell and shows a <code>Shell&gt;</code> prompt with a working <code>ver</code> command. The FAT-disk path and keyboard input from a mounted canvas to the guest PS/2 driver are not yet verified.</li>
 		<li>No networking, audio, VirtIO GPU, save/restore or generic guest filesystem access.</li>
 		<li>Maximum 8 machines per core instance; events are bounded (128 queued messages).</li>
 		<li>Cross-origin SDK use requires CORS and <code>Cross-Origin-Resource-Policy: cross-origin</code> on static assets (provided in <code>_headers</code> / <code>.htaccess</code>).</li>

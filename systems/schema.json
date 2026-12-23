@@ -20,16 +20,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "backend": { "enum": ["u-boot", "ovmf"] },
-        "rom": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
-        "code": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
-        "vars": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" }
+        "backend": { "enum": ["u-boot"] },
+        "rom": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" }
       }
     },
     "kernel": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
     "initrd": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
-    "ovmfCode": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
-    "ovmfVars": { "type": "string", "minLength": 1, "maxLength": 2048, "format": "uri-reference" },
     "cmdline": { "type": "string", "maxLength": 4096 },
     "media": {
       "type": "array",
@@ -62,11 +58,8 @@
     {
       "if": { "properties": { "firmware": { "const": "uefi" } }, "required": ["firmware"] },
       "then": {
-        "anyOf": [
-          { "required": ["uefi"], "properties": { "uefi": { "required": ["rom"] } } },
-          { "required": ["uefi"], "properties": { "uefi": { "required": ["code", "vars"] } } },
-          { "required": ["ovmfCode", "ovmfVars"] }
-        ]
+        "required": ["uefi"],
+        "properties": { "uefi": { "required": ["rom"] } }
       }
     },
     {

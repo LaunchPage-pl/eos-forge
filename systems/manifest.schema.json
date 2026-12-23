@@ -18,17 +18,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "backend": { "enum": ["u-boot", "ovmf"] },
-        "rom": { "type": "string", "maxLength": 2048 },
-        "code": { "type": "string", "maxLength": 2048 },
-        "vars": { "type": "string", "maxLength": 2048 }
+        "backend": { "enum": ["u-boot"] },
+        "rom": { "type": "string", "maxLength": 2048 }
       }
     },
     "kernel": { "type": "string", "maxLength": 2048 },
     "initrd": { "type": "string", "maxLength": 2048 },
     "cmdline": { "type": "string", "maxLength": 4096 },
-    "ovmfCode": { "type": "string", "maxLength": 2048 },
-    "ovmfVars": { "type": "string", "maxLength": 2048 },
     "media": {
       "type": "array",
       "maxItems": 8,
@@ -64,5 +60,14 @@
         "mouse": { "enum": ["sdl", "none"] }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "firmware": { "const": "uefi" } }, "required": ["firmware"] },
+      "then": {
+        "required": ["uefi"],
+        "properties": { "uefi": { "required": ["rom"] } }
+      }
+    }
+  ]
 }

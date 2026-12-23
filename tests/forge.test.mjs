@@ -457,6 +457,29 @@ test('QEMU module can attach a hard disk as IDE for U-Boot EFI tests', async () 
 	assert.ok(modernArgs.some((arg) => /^virtio-blk-pci,drive=hd0,disable-legacy=on,disable-modern=off$/.test(arg)), modernArgs.join(' '));
 });
 
+test('QEMU module rejects OVMF pflash options and UEFI without ROM; keeps U-Boot ROM path', async () => {
+	const pflash = new QemuMachine({
+		ovmf_code: { url: 'https://forge.example/OVMF_CODE.fd' },
+		ovmf_vars: { url: 'https://forge.example/OVMF_VARS.fd' },
+	});
+	await assert.rejects(() => pflash._prepareAssets(), /OVMF backend removed; use firmware:"uefi" with uefi\.rom/);
+
+	const missingRom = new QemuMachine({ firmware: 'uefi' });
+	await assert.rejects(() => missingRom._prepareAssets(), /uefi\.rom/);
+
+	const uboot = new QemuMachine({
+		firmware: 'uefi',
+		uefi_rom: { url: 'https://forge.example/u-boot-x86_64.rom' },
+		vga_bios: { url: 'https://forge.example/vgabios-stdvga.bin' },
+	});
+	uboot._fetch = async () => {};
+	const { args } = await uboot._prepareAssets();
+	const biosIndex = args.indexOf('-bios');
+	assert.ok(biosIndex >= 0, args.join(' '));
+	assert.equal(args[biosIndex + 1], '/pack/uefi-rom.bin');
+	assert.equal(args.some((arg) => /OVMF|pflash/i.test(arg)), false, args.join(' '));
+});
+
 test('QEMU asset build script enables SDL and exports a guest framebuffer', async () => {
 	const script = await fs.readFile(path.join(ROOT, 'scripts/fetch-qemu-assets.sh'), 'utf8');
 	assert.match(script, /QEMU_WASM_SDL:-1/);
@@ -531,7 +554,7 @@ test('default EFI shell system uses Das U-Boot ROM and no OVMF pflash fields', a
 	assert.equal(result.valid, true, result.errors.join('; '));
 });
 
-test('schema supports BIOS, U-Boot ROM UEFI and OVMF pflash UEFI', async () => {
+test('schema supports BIOS and U-Boot ROM UEFI and rejects OVMF with migration error', async () => {
 	const base = {
 		schema: 'forge-system/v1',
 		name: 'firmware-test',
@@ -544,6 +567,12 @@ test('schema supports BIOS, U-Boot ROM UEFI and OVMF pflash UEFI', async () => {
 	try {
 		const res = await fetch(`${url}/systems/schema.json`);
 		assert.ok(res.ok);
+		const schema = await res.json();
+		assert.deepEqual(schema.properties.uefi.properties.backend, { enum: ['u-boot'] });
+		assert.equal(schema.properties.uefi.properties.code, undefined);
+		assert.equal(schema.properties.uefi.properties.vars, undefined);
+		assert.equal(schema.properties.ovmfCode, undefined);
+		assert.equal(schema.properties.ovmfVars, undefined);
 		const validate = (system) => Forge.validateSystem(system, {
 			base: url,
 			systemUrl: `${url}/systems/test.json`,
@@ -557,23 +586,51 @@ test('schema supports BIOS, U-Boot ROM UEFI and OVMF pflash UEFI', async () => {
 			assert.equal(result.valid, false);
 			assert.ok(result.errors.some((e) => expected.test(e)), result.errors.join('; '));
 		};
-		// Both UEFI backends are accepted.
+		// BIOS and U-Boot ROM UEFI remain accepted.
 		valid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' } });
-		valid({ ...base, uefi: { backend: 'ovmf', code: 'firmware/OVMF_CODE.fd', vars: 'firmware/OVMF_VARS.fd' } });
-		valid({ ...base, ovmfCode: 'firmware/OVMF_CODE.fd', ovmfVars: 'firmware/OVMF_VARS.fd' });
-		// BIOS is still accepted without any UEFI fields.
 		valid({ ...base, firmware: 'bios' });
 		valid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' }, media: [{ type: 'hda', url: 'disk.img', interface: 'ide' }] });
 		valid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' }, media: [{ type: 'hda', url: 'disk.img', transport: 'modern' }] });
+		// OVMF pflash and its old aliases are rejected with a migration error.
+		const migration = /OVMF backend removed; use firmware:"uefi" with uefi\.rom/;
+		invalid({ ...base, uefi: { backend: 'ovmf', code: 'firmware/OVMF_CODE.fd', vars: 'firmware/OVMF_VARS.fd' } }, migration);
+		invalid({ ...base, uefi: { backend: 'ovmf', rom: 'firmware/u-boot.rom' } }, migration);
+		invalid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom', code: 'firmware/OVMF_CODE.fd' } }, migration);
+		invalid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom', vars: 'firmware/OVMF_VARS.fd' } }, migration);
+		invalid({ ...base, ovmfCode: 'firmware/OVMF_CODE.fd', ovmfVars: 'firmware/OVMF_VARS.fd' }, migration);
+		invalid({ ...base, firmware: 'bios', uefi: { backend: 'ovmf' } }, migration);
 		// Invalid combinations are rejected.
-		invalid({ ...base }, /uefi\.rom|ovmfCode|uefi\.code/);
-		invalid({ ...base, uefi: { rom: 'a.bin', code: 'b.fd' } }, /either|both|ovmf/);
+		invalid({ ...base }, /uefi\.rom/);
+		invalid({ ...base, uefi: { backend: 'tianocore', rom: 'firmware/u-boot.rom' } }, /u-boot/);
 		invalid({ ...base, firmware: 'bios', uefi: { rom: 'a.bin' } }, /require/);
 		invalid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' }, media: [{ type: 'hda', url: 'disk.img', interface: 'scsi' }] }, /interface/);
 		invalid({ ...base, uefi: { backend: 'u-boot', rom: 'firmware/u-boot.rom' }, media: [{ type: 'hda', url: 'disk.img', transport: 'legacy' }] }, /transport/);
 	} finally {
 		server.close();
 	}
+});
+
+test('system and manifest schemas drop OVMF fields and require uefi.rom for firmware uefi', async () => {
+	for (const rel of ['systems/schema.json', 'systems/manifest.schema.json']) {
+		const schema = JSON.parse(await fs.readFile(path.join(ROOT, rel), 'utf8'));
+		assert.deepEqual(schema.properties.uefi.properties.backend, { enum: ['u-boot'] }, `${rel}: backend enum`);
+		assert.equal(schema.properties.uefi.properties.code, undefined, `${rel}: uefi.code`);
+		assert.equal(schema.properties.uefi.properties.vars, undefined, `${rel}: uefi.vars`);
+		assert.equal(schema.properties.ovmfCode, undefined, `${rel}: ovmfCode`);
+		assert.equal(schema.properties.ovmfVars, undefined, `${rel}: ovmfVars`);
+		assert.equal(schema.properties.uefi.properties.rom?.type, 'string', `${rel}: uefi.rom`);
+		const uefiRule = schema.allOf.find((rule) => rule.if?.properties?.firmware?.const === 'uefi');
+		assert.ok(uefiRule, `${rel}: uefi firmware rule`);
+		assert.deepEqual(uefiRule.then.required, ['uefi'], `${rel}: uefi required`);
+		assert.deepEqual(uefiRule.then.properties.uefi.required, ['rom'], `${rel}: uefi.rom required`);
+	}
+});
+
+test('dist ships no OVMF pflash firmware assets', async () => {
+	const firmwareDir = path.join(DIST, 'machine', 'firmware');
+	if (!(await pathExists(firmwareDir))) return;
+	const entries = await fs.readdir(firmwareDir);
+	assert.equal(entries.some((name) => /^OVMF/i.test(name)), false, `OVMF assets must not ship in dist: ${entries.join(', ')}`);
 });
 
 test('U-Boot firmware build script pins sources and records provenance', async () => {

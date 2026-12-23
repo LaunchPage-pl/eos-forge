@@ -341,10 +341,12 @@ stateDiagram-v2
   `proxy_url`), but the QEMU backend does not implement 9p and loads media from
   resolved URLs.
 - `config.firmware` accepts `auto`, `bios` and `uefi`. For EFI Shell, Das U-Boot
-  is the default UEFI firmware: `uefi` with `uefi.rom` loads the U-Boot ROM
-  through `-bios`. OVMF pflash (`uefi.backend: "ovmf"` or the legacy
-  `ovmfCode` + `ovmfVars` pair) remains an alternative compatibility path. The
-  public `forge-system/v1` schema accepts both forms.
+  is the only UEFI firmware: `firmware: "uefi"` with `uefi.rom` (and the
+  optional `uefi.backend: "u-boot"`, the default) loads the U-Boot ROM through
+  `-bios`. OVMF pflash was removed: `uefi.backend: "ovmf"`, `uefi.code`/`uefi.vars`
+  and top-level `ovmfCode`/`ovmfVars` are rejected by both validators with
+  `OVMF backend removed; use firmware:"uefi" with uefi.rom`. The public
+  `forge-system/v1` schema requires `uefi.rom` whenever `firmware` is `uefi`.
 - EFI Shell status: the QFW serial path
   (`systems/efi-shell-uboot-qfw-probe.json`) has a confirmed `Shell>` prompt and
   a real `ver` command in the browser. The FAT-disk prompt and keyboard input
@@ -386,6 +388,6 @@ headless serial console (requires `npm run qemu-assets`).
 | [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | v0.1 scope and repository layout. |
 | [docs/ABI.md](docs/ABI.md) | WASM contract, events and configuration schemas. |
 | [docs/LICENSES.md](docs/LICENSES.md) | License summary (canonical notice: `THIRD-PARTY.md`). |
-| [docs/FIRMWARE.md](docs/FIRMWARE.md) | BIOS/UEFI, Das U-Boot, OVMF, FAT and QFW EFI Shell paths, verification status. |
+| [docs/FIRMWARE.md](docs/FIRMWARE.md) | BIOS/UEFI (Das U-Boot), FAT and QFW EFI Shell paths, verification status. |
 | [docs/INSPECTOR.md](docs/INSPECTOR.md) | P0 Forge Inspector: `Forge.diagnostics`, keyboard trace, privacy, limits. |
 | [docs/native-probe-abi.md](docs/native-probe-abi.md) | Optional native QEMU probe ABI v1, build and verification. |

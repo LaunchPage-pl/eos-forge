@@ -14,8 +14,8 @@ Forge SDK can mount a real SDL2 `<canvas>` framebuffer with
 `vm.display.mount(canvas)` (`examples/forge`). Keyboard delivery from that canvas
 into the guest PS/2 path is not yet verified end-to-end.
 
-For EFI Shell, the default UEFI firmware is Das U-Boot, loaded as a ROM through
-`-bios`; OVMF pflash remains an alternative compatibility path. The storage-free
+For EFI Shell, the only UEFI firmware is Das U-Boot, loaded as a ROM through
+`-bios` via `firmware: "uefi"` and `uefi.rom`; OVMF pflash was removed. The storage-free
 QFW **serial** path has a confirmed `Shell>` prompt and a working `ver` command.
 The FAT-disk path and interactive keyboard input on the canvas remain unverified;
 see [FIRMWARE.md](FIRMWARE.md).

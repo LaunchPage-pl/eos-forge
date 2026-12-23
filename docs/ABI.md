@@ -152,11 +152,12 @@ URLs must be HTTPS (loopback HTTP allowed), `firmware` accepts `auto`, `bios` or
 ### Firmware selection
 
 `firmware` accepts `auto` (default) or `bios`, both of which select the
-SeaBIOS-compatible path. The value `uefi` accepts either a `uefi_rom` path
-(Das U-Boot ROM, the default firmware for EFI Shell, passed to QEMU with
-`-bios`) or the `ovmf_code` + `ovmf_vars` pair pointing to QEMU pc-bios images
-(loaded as pflash). Without one of these forms validation fails with an
-explicit error. OVMF remains an alternative compatibility path. The QFW serial
+SeaBIOS-compatible path. The value `uefi` requires a `uefi_rom` path (Das
+U-Boot ROM, the only UEFI firmware, passed to QEMU with `-bios`); without it
+validation fails with an explicit error. OVMF pflash was removed: the old
+`ovmf_code` + `ovmf_vars` pair and the public OVMF fields (`uefi.backend:
+"ovmf"`, `uefi.code`/`uefi.vars`, `ovmfCode`/`ovmfVars`) are rejected by the
+validators with `OVMF backend removed; use firmware:"uefi" with uefi.rom`. The QFW serial
 path has a confirmed `Shell>` prompt and a working `ver` command; the FAT-disk
 path and canvas keyboard input are not yet verified; see
 [FIRMWARE.md](FIRMWARE.md).

@@ -32,6 +32,7 @@ async function makeEmulatorOptions(state) {
 		memory_size: config.memory,
 		vga_memory_size: config.vga_memory || 8 * 1024 * 1024,
 		boot_order: BOOT_ORDERS[config.boot_order] || config.boot_order || 'auto',
+		firmware: config.firmware || 'auto',
 		disable_keyboard: config.keyboard === false,
 		disable_mouse: config.mouse === false,
 		display_backend: config.display?.backend || 'none',
