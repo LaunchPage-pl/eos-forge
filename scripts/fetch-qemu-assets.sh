@@ -67,7 +67,9 @@ if [[ "$FORCE" == "1" || ! -f "$VENDOR/qemu-system-x86_64.wasm" || ! -f "$VENDOR
 	NEED_QEMU_BUILD=1
 fi
 NEED_GUEST=0
-if [[ ! -f "$GUEST/bzImage" || ! -f "$GUEST/rootfs.bin" ]]; then
+GUEST_REVISION="linux-ps2-atkbd-v1"
+GUEST_STAMP="$GUEST/.build-revision"
+if [[ ! -f "$GUEST/bzImage" || ! -f "$GUEST/rootfs.bin" || ! -f "$GUEST_STAMP" || "$(cat "$GUEST_STAMP" 2>/dev/null || true)" != "$GUEST_REVISION" ]]; then
 	NEED_GUEST=1
 fi
 
@@ -120,6 +122,87 @@ if [[ "$QEMU_WASM_COMMIT" != "master" && "$QEMU_WASM_COMMIT" != "main" ]]; then
 	git -C "$SRC" fetch --quiet --depth 1 origin "$QEMU_WASM_COMMIT"
 	git -C "$SRC" checkout --quiet --detach FETCH_HEAD
 fi
+
+# Meson fetches QEMU's pinned subprojects from gitlab.com, which can refuse
+# connections. Use verified GitHub mirrors for the four subprojects needed by
+# this build; the pinned revisions in the .wrap files stay unchanged.
+echo "Patching QEMU Meson subproject URLs to GitHub mirrors ..."
+python3 - "$SRC" <<'PY'
+import os
+import sys
+
+root = sys.argv[1]
+mirrors = {
+    "berkeley-softfloat-3.wrap": (
+        "https://gitlab.com/qemu-project/berkeley-softfloat-3.git",
+        "https://github.com/qemu/berkeley-softfloat-3.git",
+    ),
+    "berkeley-testfloat-3.wrap": (
+        "https://gitlab.com/qemu-project/berkeley-testfloat-3.git",
+        "https://github.com/qemu/berkeley-testfloat-3.git",
+    ),
+    "dtc.wrap": (
+        "https://gitlab.com/qemu-project/dtc.git",
+        "https://github.com/qemu/dtc.git",
+    ),
+    "keycodemapdb.wrap": (
+        "https://gitlab.com/qemu-project/keycodemapdb.git",
+        "https://github.com/qemu/keycodemapdb.git",
+    ),
+}
+for name, (old, new) in mirrors.items():
+    path = os.path.join(root, "subprojects", name)
+    with open(path, encoding="utf-8") as f:
+        source = f.read()
+    if old not in source:
+        raise SystemExit(f"error: expected GitLab URL missing in {path}")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(source.replace(old, new, 1))
+    print(f"  {name}: {new}")
+PY
+
+# The upstream reference guest kernel disables the AT keyboard input stack
+# (CONFIG_INPUT_KEYBOARD, CONFIG_INPUT_EVDEV, CONFIG_SERIO_LIBPS2), so i8042
+# raises IRQ1 but no atkbd/input device exists for the VT console. Enable the
+# built-in drivers so PS/2 Enter and typing reach BusyBox on tty1.
+echo "Patching guest Linux config to enable i8042 AT/PS2 keyboard input ..."
+python3 - "$SRC/examples/x86_64/image/linux_x86_config" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, encoding='utf-8') as f:
+    lines = f.read().splitlines()
+
+required = {
+    "CONFIG_INPUT_KEYBOARD": "y",
+    "CONFIG_KEYBOARD_ATKBD": "y",
+    "CONFIG_SERIO_LIBPS2": "y",
+    "CONFIG_INPUT_EVDEV": "y",
+}
+out = []
+seen = set()
+for line in lines:
+    matched = None
+    for name in required:
+        if line == f"# {name} is not set" or line.startswith(f"{name}="):
+            matched = name
+            break
+    if matched is not None:
+        if matched not in seen:
+            out.append(f"{matched}={required[matched]}")
+            seen.add(matched)
+    else:
+        out.append(line)
+# Kconfig omits child symbols (e.g. KEYBOARD_ATKBD) while their parent menu
+# is disabled; append any missing symbols so olddefconfig enables them too.
+for name, value in required.items():
+    if name not in seen:
+        out.append(f"{name}={value}")
+        seen.add(name)
+with open(path, 'w', encoding='utf-8', newline='\n') as f:
+    f.write('\n'.join(out) + '\n')
+print("  enabled: " + ", ".join(f"{name}={required[name]}" for name in sorted(required)))
+PY
 
 if [[ "$NEED_QEMU_BUILD" == "1" ]]; then
 	if [[ "$QEMU_WASM_INSPECTOR" == "1" && "$QEMU_WASM_SDL" != "1" ]]; then
@@ -807,6 +890,39 @@ PY
 	# libhtml5.a is prebuilt in emsdk's cache. Force a rebuild so the patched
 	# callback.c is actually linked into the final WASM (not the stale archive).
 	MSYS_NO_PATHCONV=1 docker exec -i -e PATH="$EMSDK_PATH" build-qemu-wasm python3 /emsdk/upstream/emscripten/embuilder.py build libhtml5 --force
+	# Emscripten 3.1.50's libc JS __syscall_poll ignores its timeout when asking
+	# stream_ops.poll(): it always passes -1 (wait forever). xterm-pty's TTY poll
+	# then parks QEMU's main-loop thread on PTY input even for timeout=0
+	# (nonblocking), starving timers and dispatch. Forward the real timeout so
+	# timeout=0 returns immediately and positive timeouts stay bounded and
+	# interruptible (PTY readable/signal or timeout wake).
+	echo "Patching Emscripten __syscall_poll to forward timeout ..."
+	MSYS_NO_PATHCONV=1 docker exec -i -e PATH="$EMSDK_PATH" build-qemu-wasm python3 - <<'PY'
+path = '/emsdk/upstream/emscripten/src/library_syscall.js'
+with open(path, encoding='utf-8') as f:
+    source = f.read()
+if 'QEMU_WASM_POLL_TIMEOUT_FORWARD' not in source:
+    old = """      if (stream) {
+        mask = SYSCALLS.DEFAULT_POLLMASK;
+        if (stream.stream_ops.poll) {
+          mask = stream.stream_ops.poll(stream, -1);
+        }
+      }
+"""
+    new = """      if (stream) {
+        mask = SYSCALLS.DEFAULT_POLLMASK;
+        if (stream.stream_ops.poll) {
+          // QEMU_WASM_POLL_TIMEOUT_FORWARD: honour the caller's poll timeout
+          // instead of forcing an unbounded wait in xterm-pty's TTY handler.
+          mask = stream.stream_ops.poll(stream, timeout);
+        }
+      }
+"""
+    if source.count(old) != 1:
+        raise SystemExit(f'error: could not find Emscripten __syscall_poll timeout context in {path}')
+    with open(path, 'w', encoding='utf-8', newline='') as f:
+        f.write(source.replace(old, new, 1))
+PY
 	MSYS_NO_PATHCONV=1 docker exec \
 		-e PATH="$EMSDK_PATH" \
 		build-qemu-wasm emconfigure /qemu/configure --static --target-list=x86_64-softmmu --cpu=wasm32 --cross-prefix= \
@@ -861,6 +977,7 @@ if [[ "$NEED_GUEST" == "1" ]]; then
 	docker build --output=type=local,dest="$GUEST_TMP" "$SRC/examples/x86_64/image"
 	cp "$GUEST_TMP/bzImage" "$GUEST/bzImage"
 	cp "$GUEST_TMP/rootfs.bin" "$GUEST/rootfs.bin"
+	printf '%s\n' "$GUEST_REVISION" > "$GUEST_STAMP"
 fi
 
 fetch_pc_bios

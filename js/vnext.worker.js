@@ -1,7 +1,8 @@
 // vnext.worker.js - worker-side RPC for EOS Forge vNext.
 // Boots the real QEMU/WASM guest inside this Web Worker and renders guest
 // frames into a transferred OffscreenCanvas (Q5/Q8). The neutral stub stays on
-// the canvas until the guest publishes its first visible framebuffer frame.
+// the canvas until a real guest framebuffer frame has been delivered and
+// painted to the canvas (putImageData from the worker-side framebuffer loop).
 // Protocol: {type:'rpc', id, method, params} -> {type:'rpc-result', id, ok, result|error}
 // Events:   {type:'event', seq, name, message, code}
 
@@ -15,7 +16,14 @@ let frame = 0;
 let stubActive = true;
 let vm = null;
 let bootPromise = null;
-let frameStats = { puts: 0, lit: 0, width: 0, height: 0, sample: null };
+let frameStats = {
+	puts: 0,
+	width: 0,
+	height: 0,
+	firstFrameAt: null,
+	lastFrameAt: null,
+	lastFrameBytes: 0,
+};
 const wrappedContexts = new WeakSet();
 
 // --- Keyboard bridge (PS/2 path) -------------------------------------------
@@ -228,14 +236,15 @@ function drawStubFrame() {
 	ctx.fillRect(0, 0, w, h);
 	ctx.fillStyle = '#64748b';
 	ctx.font = '16px system-ui, monospace';
-	ctx.fillText('EOS Forge vNext - awaiting guest display (stub)', 24, 40);
+	ctx.fillText('EOS Forge vNext - awaiting guest display', 24, 40);
 }
 
-function markGuestDisplayReady() {
-	if (!stubActive) return;
+function markGuestDisplayReady(reason = 'guest-display-ready') {
+	if (!stubActive) return { stubActive: false, changed: false };
 	stubActive = false;
 	stopStubTimer();
-	postEvent('display', 'guest-display-ready');
+	postEvent('display', reason);
+	return { stubActive: false, changed: true };
 }
 
 function attachCanvas(offscreen) {
@@ -353,7 +362,9 @@ function decorateGuestCanvas(offscreen, onFirstFrame) {
 	offscreen.toDataURL = () => '';
 
 	// QemuWasmModule._startFramebufferLoop() blits guest pixels with putImageData.
-	// Watch that blit so the neutral stub can step aside on the first real frame.
+	// Treat a real putImageData as "frame delivered and painted": this is the
+	// actual handoff to canvas, independent of pixel brightness (a valid guest
+	// frame may be fully black). The stub is only a UI overlay until this point.
 	const originalGetContext = offscreen.getContext.bind(offscreen);
 	offscreen.getContext = (kind, ...rest) => {
 		const context = originalGetContext(kind, ...rest);
@@ -362,18 +373,23 @@ function decorateGuestCanvas(offscreen, onFirstFrame) {
 			const originalPut = context.putImageData.bind(context);
 			context.putImageData = (img, ...args) => {
 				originalPut(img, ...args);
-				const data = img?.data;
-				if (data) {
-					let lit = 0;
-					let sample = null;
-					for (let i = 0; i < data.length; i += 4 * 32) {
-						if (data[i] > 20 || data[i + 1] > 20 || data[i + 2] > 20) {
-							lit++;
-							if (!sample) sample = [data[i], data[i + 1], data[i + 2]];
-						}
-					}
-					frameStats = { puts: frameStats.puts + 1, lit, width: img.width, height: img.height, sample };
-					if (stubActive && lit > 0) onFirstFrame();
+				const width = Number(img?.width) || 0;
+				const height = Number(img?.height) || 0;
+				const bytes = Number(img?.data?.length) || 0;
+				// Ignore invalid/empty frames; never remove the stub on VM boot alone.
+				if (width <= 0 || height <= 0 || bytes <= 0) return;
+				const now = Date.now();
+				const firstFrameAt = frameStats.firstFrameAt ?? now;
+				frameStats = {
+					puts: frameStats.puts + 1,
+					width,
+					height,
+					firstFrameAt,
+					lastFrameAt: now,
+					lastFrameBytes: bytes,
+				};
+				if (stubActive) {
+					onFirstFrame({ reason: 'guest-frame-painted', width, height, bytes, at: firstFrameAt });
 				}
 			};
 		}
@@ -418,7 +434,10 @@ async function bootGuest({ engineConfig, sdkBase }) {
 		? new OffscreenCanvas(engineConfig.display?.width || 1024, engineConfig.display?.height || 768)
 		: null);
 	if (!surface) return;
-	const target = decorateGuestCanvas(surface, canvas ? markGuestDisplayReady : () => {});
+	const target = decorateGuestCanvas(surface, canvas ? (meta) => {
+		const detail = meta && typeof meta === 'object' ? ` ${JSON.stringify(meta)}` : '';
+		markGuestDisplayReady(`guest-frame-painted${detail}`);
+	} : () => {});
 	await guest.mount('display', target);
 	await guest.run();
 	postEvent('boot', 'qemu-wasm guest execution started');
