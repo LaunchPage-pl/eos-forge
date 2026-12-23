@@ -1,0 +1,55 @@
+name: Publish static dist to GitHub Pages
+
+# QEMU WASM vendor artifacts are gitignored; dist built in Actions contains the
+# SDK, C3 core and docs, but not a runnable QEMU engine unless those artifacts
+# are staged externally. `require_qemu_assets` guards against publishing a
+# non-runnable VM runtime by accident.
+on:
+  workflow_dispatch:
+    inputs:
+      require_qemu_assets:
+        description: Fail if vendor QEMU WASM artifacts are absent
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and verify dist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-toolchain
+
+      - name: Run full test suite
+        run: npm test
+
+      - name: Guard for QEMU WASM assets
+        if: ${{ inputs.require_qemu_assets }}
+        run: test -s dist/machine/qemu.wasm
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

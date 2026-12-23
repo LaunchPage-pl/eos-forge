@@ -243,8 +243,14 @@ test('vnext worker source renders a transferred OffscreenCanvas on the worker', 
 const EXPECTED_KEYS = [
 	...Array.from({ length: 26 }, (_, i) => [`Key${String.fromCharCode(65 + i)}`, String.fromCharCode(97 + i), 65 + i, 0]),
 	...Array.from({ length: 10 }, (_, i) => [`Digit${i}`, String(i), 48 + i, 0]),
-	['Enter', 'Enter', 13, 0],
-	['Backspace', 'Backspace', 8, 0],
+	['Enter', 'Enter', 13, 0], ['NumpadEnter', 'Enter', 13, 3],
+	['Backspace', 'Backspace', 8, 0], ['Tab', 'Tab', 9, 0], ['Escape', 'Escape', 27, 0],
+	['Delete', 'Delete', 46, 0], ['Insert', 'Insert', 45, 0],
+	['Home', 'Home', 36, 0], ['End', 'End', 35, 0],
+	['PageUp', 'PageUp', 33, 0], ['PageDown', 'PageDown', 34, 0],
+	['CapsLock', 'CapsLock', 20, 0], ['NumLock', 'NumLock', 144, 0], ['ScrollLock', 'ScrollLock', 145, 0],
+	['Pause', 'Pause', 19, 0], ['ContextMenu', 'ContextMenu', 93, 0],
+	...Array.from({ length: 12 }, (_, i) => [`F${i + 1}`, `F${i + 1}`, 112 + i, 0]),
 	['ArrowLeft', 'ArrowLeft', 37, 0],
 	['ArrowUp', 'ArrowUp', 38, 0],
 	['ArrowRight', 'ArrowRight', 39, 0],
@@ -255,7 +261,17 @@ const EXPECTED_KEYS = [
 	['ControlRight', 'Control', 17, 2],
 	['AltLeft', 'Alt', 18, 1],
 	['AltRight', 'Alt', 18, 2],
+	['MetaLeft', 'Meta', 91, 1],
+	['MetaRight', 'Meta', 92, 2],
 	['Space', ' ', 32, 0],
+	['Backquote', '`', 192, 0], ['Minus', '-', 189, 0], ['Equal', '=', 187, 0],
+	['BracketLeft', '[', 219, 0], ['BracketRight', ']', 221, 0], ['Backslash', '\\', 220, 0],
+	['Semicolon', ';', 186, 0], ['Quote', "'", 222, 0],
+	['Comma', ',', 188, 0], ['Period', '.', 190, 0], ['Slash', '/', 191, 0],
+	['IntlBackslash', '\\', 226, 0],
+	...Array.from({ length: 10 }, (_, i) => [`Numpad${i}`, String(i), 96 + i, 3]),
+	['NumpadMultiply', '*', 106, 3], ['NumpadAdd', '+', 107, 3], ['NumpadSubtract', '-', 109, 3],
+	['NumpadDecimal', '.', 110, 3], ['NumpadDivide', '/', 111, 3],
 ];
 
 function makeKeyboardMockCanvas() {
@@ -375,9 +391,9 @@ test('keyboard bridge ignores untrusted events, other targets and unmapped keys;
 		let prevented = 0;
 		canvas.dispatch('keydown', { code: 'KeyA', key: 'a', isTrusted: false, preventDefault() { prevented++; } });
 		canvas.dispatch('keydown', { code: 'KeyA', key: 'a', target: {}, preventDefault() { prevented++; } });
-		canvas.dispatch('keydown', { code: 'Tab', key: 'Tab', keyCode: 9, preventDefault() { prevented++; } });
-		canvas.dispatch('keydown', { code: 'F5', key: 'F5', keyCode: 116, preventDefault() { prevented++; } });
-		canvas.dispatch('keydown', { code: 'Numpad1', key: '1', keyCode: 97, location: 3, preventDefault() { prevented++; } });
+		canvas.dispatch('keydown', { code: 'F13', key: 'F13', keyCode: 124, preventDefault() { prevented++; } });
+		canvas.dispatch('keydown', { code: 'NumpadComma', key: ',', keyCode: 108, preventDefault() { prevented++; } });
+		canvas.dispatch('keydown', { code: 'AudioVolumeUp', key: 'AudioVolumeUp', keyCode: 175, preventDefault() { prevented++; } });
 		assert.equal(prevented, 0, 'untrusted, wrong-target and unmapped keys must not be prevented');
 		assert.equal(keyEvents(rpc).length, 0);
 
@@ -854,4 +870,41 @@ test('PTY wake invokes only waiter handlers, never the permanent signal forwarde
 	assert.equal(machine._wakePtyWait(), 0, 'no false-positive wake acknowledgement without waiters');
 	assert.deepEqual(calls, [['wake']]);
 	assert.equal(pty.readable, false, 'wake must not enqueue COM1/PTY input bytes');
+});
+
+test('main-thread keyboard allowlist and worker keyCode allowlist stay in sync for full PC/AT keys', async () => {
+	const distVnext = await fs.readFile(path.join(DIST, 'vnext.js'), 'utf8');
+	const distWorker = await fs.readFile(path.join(DIST, 'vnext.worker.js'), 'utf8');
+	const mainBlock = distVnext.match(/const KEYBOARD_ALLOWLIST = new Map\(\[([\s\S]*?)\n\]\);/);
+	const workerBlock = distWorker.match(/const KEYBOARD_ALLOWED_KEYCODES = new Set\(\[([\s\S]*?)\n\]\);/);
+	assert.ok(mainBlock, 'dist/vnext.js defines KEYBOARD_ALLOWLIST');
+	assert.ok(workerBlock, 'dist/vnext.worker.js defines KEYBOARD_ALLOWED_KEYCODES');
+	const mainCodes = new Set(vm.runInNewContext(`[${mainBlock[1]}]`).map(([, [keyCode]]) => keyCode));
+	const workerCodes = new Set(vm.runInNewContext(`[${workerBlock[1]}]`));
+	assert.deepEqual([...mainCodes].sort((a, b) => a - b), [...workerCodes].sort((a, b) => a - b),
+		'worker must accept exactly the keyCodes emitted by the main thread');
+	const expectedCodes = [...new Set(EXPECTED_KEYS.map(([, , keyCode]) => keyCode))];
+	for (const keyCode of expectedCodes) {
+		assert.ok(mainCodes.has(keyCode), `allowlist covers keyCode ${keyCode}`);
+	}
+
+	const { ctx, rpc } = await loadWorkerSandbox();
+	assert.equal((await rpc(1, 'start', { manifest: VALID_MANIFEST, keyboardEnabled: true, hasDisplay: false })).ok, true);
+	const onKeyDown = () => {};
+	ctx.addEventListener('keydown', onKeyDown, true);
+	for (const [index, keyCode] of expectedCodes.entries()) {
+		const result = await rpc(index + 2, 'input.key', {
+			type: 'keydown', keyCode, location: 0, key: 'x', code: 'KeyX', which: keyCode, charCode: 0,
+		});
+		assert.deepEqual(result.result, { accepted: true, delivered: 1 }, `worker accepts keyCode ${keyCode}`);
+	}
+});
+
+test('boot-kick is completely removed from the vNext worker and QEMU module', async () => {
+	const workerSource = await fs.readFile(path.join(DIST, 'vnext.worker.js'), 'utf8');
+	const moduleSource = await fs.readFile(path.join(DIST, 'machine', 'qemu-wasm-module.js'), 'utf8');
+	const bootGuest = workerSource.slice(workerSource.indexOf('async function bootGuest'), workerSource.indexOf('self.onmessage = async'));
+	assert.match(bootGuest, /guest\.on\('serial'/);
+	assert.doesNotMatch(bootGuest, /sendText|serialTail|kicked|Shell>/, 'worker serial handler must never inject boot input');
+	assert.doesNotMatch(moduleSource, /_watchForIdlePrompt|_displayKick|Shell>/, 'QEMU module must not inject a boot-kick Enter');
 });

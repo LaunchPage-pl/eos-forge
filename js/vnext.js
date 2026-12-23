@@ -250,6 +250,9 @@ function makeEmitter() {
 // the focused canvas, maps them onto the legacy keyCode/location contract that
 // SDL2/Emscripten reads, and forwards them as asynchronous RPCs. Nothing here
 // touches WASM, the serial PTY or blocks the main thread.
+// Full PC/AT keyboard for OS consoles and bootloaders: letters, digits,
+// punctuation, navigation, function row, numpad and left/right modifiers.
+// keyCode + location is the legacy contract SDL2/Emscripten reads from WASM.
 const KEYBOARD_ALLOWLIST = new Map([
 	['KeyA', [65, 0]], ['KeyB', [66, 0]], ['KeyC', [67, 0]], ['KeyD', [68, 0]], ['KeyE', [69, 0]],
 	['KeyF', [70, 0]], ['KeyG', [71, 0]], ['KeyH', [72, 0]], ['KeyI', [73, 0]], ['KeyJ', [74, 0]],
@@ -258,12 +261,26 @@ const KEYBOARD_ALLOWLIST = new Map([
 	['KeyU', [85, 0]], ['KeyV', [86, 0]], ['KeyW', [87, 0]], ['KeyX', [88, 0]], ['KeyY', [89, 0]], ['KeyZ', [90, 0]],
 	['Digit0', [48, 0]], ['Digit1', [49, 0]], ['Digit2', [50, 0]], ['Digit3', [51, 0]], ['Digit4', [52, 0]],
 	['Digit5', [53, 0]], ['Digit6', [54, 0]], ['Digit7', [55, 0]], ['Digit8', [56, 0]], ['Digit9', [57, 0]],
-	['Enter', [13, 0]], ['Backspace', [8, 0]],
+	['Enter', [13, 0]], ['NumpadEnter', [13, 3]], ['Backspace', [8, 0]], ['Tab', [9, 0]], ['Escape', [27, 0]],
+	['Delete', [46, 0]], ['Insert', [45, 0]], ['Home', [36, 0]], ['End', [35, 0]],
+	['PageUp', [33, 0]], ['PageDown', [34, 0]],
+	['CapsLock', [20, 0]], ['NumLock', [144, 0]], ['ScrollLock', [145, 0]],
+	['Pause', [19, 0]], ['ContextMenu', [93, 0]],
+	...Array.from({ length: 12 }, (_, i) => [`F${i + 1}`, [112 + i, 0]]),
 	['ArrowLeft', [37, 0]], ['ArrowUp', [38, 0]], ['ArrowRight', [39, 0]], ['ArrowDown', [40, 0]],
 	['ShiftLeft', [16, 1]], ['ShiftRight', [16, 2]],
 	['ControlLeft', [17, 1]], ['ControlRight', [17, 2]],
 	['AltLeft', [18, 1]], ['AltRight', [18, 2]],
+	['MetaLeft', [91, 1]], ['MetaRight', [92, 2]],
 	['Space', [32, 0]],
+	['Backquote', [192, 0]], ['Minus', [189, 0]], ['Equal', [187, 0]],
+	['BracketLeft', [219, 0]], ['BracketRight', [221, 0]], ['Backslash', [220, 0]],
+	['Semicolon', [186, 0]], ['Quote', [222, 0]],
+	['Comma', [188, 0]], ['Period', [190, 0]], ['Slash', [191, 0]],
+	['IntlBackslash', [226, 0]],
+	...Array.from({ length: 10 }, (_, i) => [`Numpad${i}`, [96 + i, 3]]),
+	['NumpadMultiply', [106, 3]], ['NumpadAdd', [107, 3]], ['NumpadSubtract', [109, 3]],
+	['NumpadDecimal', [110, 3]], ['NumpadDivide', [111, 3]],
 ]);
 const KEYBOARD_MODIFIER_KEYCODES = new Set([16, 17, 18]);
 const KEYBOARD_LEGACY_KEYCODES = new Map();

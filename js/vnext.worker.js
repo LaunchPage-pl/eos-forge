@@ -27,12 +27,17 @@ const wrappedContexts = new WeakSet();
 // memory and reaches QEMU through the existing async proxy; nothing here
 // touches serial/COM1, blocks, or calls WASM exports directly.
 const KEYBOARD_EVENT_TYPES = new Set(['keydown', 'keyup', 'keypress']);
-// Same allowlist as js/vnext.js section 2.2: A-Z, 0-9, Enter, Backspace, arrows,
-// Shift/Ctrl/Alt, Space. The worker rejects any other keyCode.
+// Same allowlist as js/vnext.js section 2.2: full PC/AT keyCode set (letters,
+// digits, punctuation, navigation, F1-F12, numpad and modifiers). The worker
+// rejects any other keyCode.
 const KEYBOARD_ALLOWED_KEYCODES = new Set([
 	...Array.from({ length: 26 }, (_, i) => 65 + i),
 	...Array.from({ length: 10 }, (_, i) => 48 + i),
-	13, 8, 37, 38, 39, 40, 16, 17, 18, 32,
+	...Array.from({ length: 12 }, (_, i) => 112 + i),
+	...Array.from({ length: 10 }, (_, i) => 96 + i),
+	8, 9, 13, 16, 17, 18, 19, 20, 27, 32, 33, 34, 35, 36, 37, 38, 39, 40, 45, 46,
+	91, 92, 93, 106, 107, 109, 110, 111, 144, 145,
+	186, 187, 188, 189, 190, 191, 192, 219, 220, 221, 222, 226,
 ]);
 // QEMU's Emscripten PTY shim parks the main loop in poll() while stdin is idle.
 // A PS/2 scancode delivered through SDL2 therefore waits until that poll wakes
@@ -396,18 +401,8 @@ async function bootGuest({ engineConfig, sdkBase }) {
 		},
 	});
 	vm = guest;
-	let serialTail = '';
-	let kicked = false;
 	guest.on('serial', (event) => {
-		const text = String(event.message ?? '');
-		postEvent('serial', text, event.code);
-		// A canvas-backed EFI Shell can reach its prompt before presenting a Bochs
-		// VBE surface. One empty command makes it write to GOP and publish a frame.
-		serialTail = (serialTail + text).slice(-512);
-		if (!kicked && serialTail.includes('Shell>')) {
-			kicked = true;
-			setTimeout(() => { try { guest.sendText('\r'); } catch (_) { /* guest gone */ } }, 0);
-		}
+		postEvent('serial', String(event.message ?? ''), event.code);
 	});
 	for (const name of ['ready', 'warning', 'error', 'state', 'boot', 'display', 'input', 'backend']) {
 		guest.on(name, (event) => {

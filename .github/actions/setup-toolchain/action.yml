@@ -1,0 +1,41 @@
+name: Setup EOS Forge toolchain
+description: Install C3C 0.8.6, Emscripten 6.0.10, NASM and Node.js for the WASM core build and JS test suite.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: '22'
+
+    - name: Install NASM
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y nasm
+
+    - name: Install C3C 0.8.6
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.c3"
+        curl -fsSL https://github.com/c3lang/c3c/releases/download/v0.8.6/c3-linux-static.tar.gz -o "$RUNNER_TEMP/c3-linux-static.tar.gz"
+        tar -xzf "$RUNNER_TEMP/c3-linux-static.tar.gz" -C "$HOME/.c3"
+        echo "$HOME/.c3/c3" >> "$GITHUB_PATH"
+        "$HOME/.c3/c3/c3c" --about | head -4
+
+    - name: Install Emscripten 6.0.10
+      shell: bash
+      run: |
+        git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install 6.0.10
+        "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.10
+        echo "$RUNNER_TEMP/emsdk" >> "$GITHUB_PATH"
+        echo "$RUNNER_TEMP/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+        echo "EMSDK=$RUNNER_TEMP/emsdk" >> "$GITHUB_ENV"
+
+    - name: Verify toolchain
+      shell: bash
+      run: |
+        c3c --about | head -4
+        emcc --version | head -2
+        nasm -v
+        node --version

@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build WASM core, dist and run all tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-toolchain
+
+      - name: Run full test suite
+        run: npm test
+
+      - name: Check diff hygiene
+        run: git diff --check
+
+      - name: Upload static dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: forge-dist
+          path: dist/
+          if-no-files-found: error

@@ -16,6 +16,15 @@ function fileURLToPath(url) {
 	return decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:)/, '$1');
 }
 
+async function pathExists(file) {
+	try {
+		await fs.access(file);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function serve(dir) {
 	const server = http.createServer(async (req, res) => {
 		const file = path.join(dir, decodeURIComponent(req.url.split('?')[0]));
@@ -225,10 +234,22 @@ test('static distribution has required public URLs', async () => {
 		'vnext.js', 'vnext.worker.js',
 		'systems/manifest.schema.json', 'systems/efi-shell-canvas-vga.vnext.json',
 		'machine/eos.wasm', 'machine/eos.js', 'machine/eos-host.js',
-		'machine/qemu.wasm', 'machine/qemu.js', 'machine/qemu.worker.js',
 		'systems/linux.json', 'systems/freebsd.json', 'systems/windows.json', 'systems/efi-shell.json',
 		'systems/efi-shell-uboot-qfw-probe.json', 'systems/schema.json', 'docs/index.html', 'LICENSE.txt', 'THIRD-PARTY.md',
 		'examples/forge/index.html', 'examples/forge/README.md',
+	]) {
+		const stat = await fs.stat(path.join(DIST, file));
+		assert.ok(stat.size > 0, `${file} must be non-empty`);
+	}
+});
+
+test('static distribution has required QEMU WASM and firmware URLs when staged', async (t) => {
+	if (!(await pathExists(path.join(DIST, 'machine/qemu.wasm')))) {
+		t.skip('QEMU WASM assets are absent (vendor/qemu_wasm is gitignored; stage them with npm run qemu-assets and rebuild dist)');
+		return;
+	}
+	for (const file of [
+		'machine/qemu.wasm', 'machine/qemu.js', 'machine/qemu.worker.js',
 		'machine/firmware/u-boot-x86_64-qfwprobe.rom', 'machine/firmware/shellx64-bzimage.bin',
 	]) {
 		const stat = await fs.stat(path.join(DIST, file));
@@ -335,42 +356,29 @@ test('QEMU PTY input is queued, wakes waiting readers and reaches guest stdin', 
 	assert.equal(new TextDecoder().decode(pty.read(8)), 'ls\r');
 });
 
-test('EFI Shell first prompt kicks one idle frame on a canvas display', async () => {
+test('EFI Shell prompt never injects automatic COM1 input on any display', async () => {
 	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
 	const canvas = { tagName: 'CANVAS' };
-	const machine = new QemuMachine({
-		qemuJsUrl: jsUrl,
-		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
-		display_backend: 'sdl',
-		screen: { container: { tagName: 'DIV', querySelector: () => canvas } },
-	});
-	await machine.init();
-	const pty = capturedConfig().pty;
 	const enc = new TextEncoder();
-	const dec = new TextDecoder();
+	const cases = [
+		{ name: 'canvas display', display_backend: 'sdl', screen: { container: { tagName: 'DIV', querySelector: () => canvas } } },
+		{ name: 'serial-only display' },
+	];
+	for (const scenario of cases) {
+		const machine = new QemuMachine({
+			qemuJsUrl: jsUrl,
+			qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
+			...scenario,
+		});
+		await machine.init();
+		const pty = capturedConfig().pty;
+		pty.write(enc.encode('Shell> '));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.equal(pty.read(8).length, 0, `${scenario.name}: no boot-kick Enter on Shell> prompt`);
+		await machine.destroy();
+	}
 
-	pty.write(enc.encode('Shell> '));
-	await new Promise((resolve) => setTimeout(resolve, 10));
-	assert.equal(dec.decode(pty.read(8)), '\r', 'the first prompt must trigger a single harmless Enter');
-
-	pty.write(enc.encode('Shell> '));
-	await new Promise((resolve) => setTimeout(resolve, 10));
-	assert.equal(pty.read(8).length, 0, 'later prompts must not inject repeated input');
-});
-
-test('EFI Shell prompt does not kick input without a canvas or after host typing', async () => {
-	const jsUrl = pathToFileURL(path.join(ROOT, 'tests/fixtures/capturing-qemu-module.mjs')).href;
-	const headless = new QemuMachine({
-		qemuJsUrl: jsUrl,
-		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
-	});
-	await headless.init();
-	const headlessPty = capturedConfig().pty;
-	headlessPty.write(new TextEncoder().encode('Shell> '));
-	await new Promise((resolve) => setTimeout(resolve, 10));
-	assert.equal(headlessPty.read(8).length, 0, 'serial-only machines must not be kicked');
-
-	const canvas = { tagName: 'CANVAS' };
+	// Explicit host input still works; the prompt does not add anything to it.
 	const typed = new QemuMachine({
 		qemuJsUrl: jsUrl,
 		qemuWasmUrl: 'https://forge.example/machine/qemu.wasm',
@@ -381,9 +389,10 @@ test('EFI Shell prompt does not kick input without a canvas or after host typing
 	const typedPty = capturedConfig().pty;
 	typed.keyboard_send_text('help\r');
 	assert.equal(new TextDecoder().decode(typedPty.read(16)), 'help\r');
-	typedPty.write(new TextEncoder().encode('Shell> '));
+	typedPty.write(enc.encode('Shell> '));
 	await new Promise((resolve) => setTimeout(resolve, 10));
 	assert.equal(typedPty.read(8).length, 0, 'a prompt after host input must not inject extra input');
+	await typed.destroy();
 });
 
 test('QEMU PTY keeps input queued before init and receives the same instance', async () => {
@@ -592,8 +601,12 @@ test('EFI shell disk build script pins the shell and creates an ESP', async () =
 	assert.match(script, /EFI\/BOOT\/BOOTX64\.EFI/);
 });
 
-test('U-Boot ROM and EFI disk artifacts have consistent provenance metadata', async () => {
+test('U-Boot ROM and EFI disk artifacts have consistent provenance metadata', async (t) => {
 	const firmwareDir = path.join(ROOT, 'vendor', 'qemu_wasm', 'firmware');
+	if (!(await pathExists(firmwareDir))) {
+		t.skip('QEMU WASM firmware assets are absent (vendor/qemu_wasm is gitignored; stage them with npm run qemu-assets)');
+		return;
+	}
 	const romPath = path.join(firmwareDir, 'u-boot-x86_64.rom');
 	const metaPath = path.join(firmwareDir, 'u-boot-x86_64.meta.json');
 	const rom = await fs.readFile(romPath);
@@ -718,7 +731,7 @@ test('SDK propagates the qemuModule version query to host and engine assets', as
 	assert.match(eos, /import\(`\.\/qemu-backend\.js\$\{state\.assetQuery\}`\)/);
 });
 
-test('QFW generator pins inputs, patches the boot command and records provenance', async () => {
+test('QFW generator pins inputs and patches the boot command', async () => {
 	const script = await fs.readFile(path.join(ROOT, 'scripts', 'build-uboot-qfw-firmware.sh'), 'utf8');
 	assert.match(script, /qfw load/);
 	assert.match(script, /SHELL_SHA256/);
@@ -733,8 +746,14 @@ test('QFW generator pins inputs, patches the boot command and records provenance
 	assert.match(distScript, /examples\/forge\/index\.html/);
 	assert.match(distScript, /examples\/forge\/README\.md/);
 	assert.doesNotMatch(distScript, /classic\.html|uboot-qfw-probe\.html|efi-shell-canvas-vga\.html/);
+});
 
+test('QFW firmware artifacts have consistent provenance metadata', async (t) => {
 	const firmwareDir = path.join(ROOT, 'vendor', 'qemu_wasm', 'firmware');
+	if (!(await pathExists(firmwareDir))) {
+		t.skip('QEMU WASM firmware assets are absent (vendor/qemu_wasm is gitignored; stage them with npm run qemu-assets)');
+		return;
+	}
 	const crypto = await import('node:crypto');
 	const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 

@@ -42,4 +42,7 @@ echo "== Forge SDK and distribution tests =="
 echo "== Forge Inspector tests =="
 "$NODE_BIN" --test tests/inspector.test.mjs
 
+echo "== vNext PS/2 keyboard and worker tests =="
+"$NODE_BIN" --test tests/vnext.test.mjs
+
 echo "all tests passed"
