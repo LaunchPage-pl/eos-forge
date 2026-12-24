@@ -8,6 +8,11 @@
 # native `zboot` command. The reference bzImage has no CONFIG_EFI_STUB, so
 # bootefi is not used here.
 #
+# The build also patches qemu-x86_i440fx.dts PIRQ routing (U_BOOT_PIRQ_VIRTIO=1)
+# to add the guest virtio-blk-pci slot 00:04.0 INTA -> PIRQD. The reference
+# kernel has CONFIG_ACPI=n and no PCI MSI, so without that $PIR entry the PIIX
+# INTERRUPT_LINE register is 0 and virtio_blk probe fails with -ENOSPC.
+#
 # BOOTCOMMAND notes:
 #   - `setenv bootargs` clears the environment before qfw load; qfw load then
 #     restores bootargs from QEMU's -append (do not clear it afterwards).
@@ -36,11 +41,11 @@ FW_DIR="$ROOT/vendor/qemu_wasm/firmware"
 ROM_NAME="u-boot-x86_64-qfwlinux.rom"
 KERNEL="$ROOT/vendor/qemu_wasm/guest/bzImage"
 
-# Pinned reference guest kernel (GUEST_REVISION=linux-ps2-atkbd-v1, 6.1.0 with
-# ATKBD/INPUT/EVDEV). A different kernel fails loudly instead of booting with
-# a stale size in BOOTCOMMAND.
-KERNEL_BYTES_EXPECTED=3363136
-KERNEL_SHA256_EXPECTED="93449feb7429f689508bffe61f118cd893b362ab2bae10416937ab0f23608490"
+# Pinned reference guest kernel (GUEST_REVISION=linux-ps2-atkbd-fbcon-v2,
+# 6.1.0 with ATKBD/INPUT/EVDEV and simplefb/fbcon). A different kernel fails
+# loudly instead of booting with a stale size in BOOTCOMMAND.
+KERNEL_BYTES_EXPECTED=3391616
+KERNEL_SHA256_EXPECTED="8c69737516203bf6d0d58ed326719b5d3974edab2d23866550ed4250781ca5c6"
 
 if [[ ! -f "$KERNEL" ]]; then
 	echo "error: missing $KERNEL" >&2
@@ -76,6 +81,8 @@ U_BOOT_BOOTCMD="$BOOT_CMD" \
 U_BOOT_VIDEO_BOCHS=1 \
 U_BOOT_BOCHS_X=1024 \
 U_BOOT_BOCHS_Y=768 \
+U_BOOT_SCREEN_INFO=1 \
+U_BOOT_PIRQ_VIRTIO=1 \
 U_BOOT_REPRODUCIBLE=1 \
 	bash "$ROOT/scripts/build-u-boot-firmware.sh"
 

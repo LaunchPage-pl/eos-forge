@@ -67,7 +67,7 @@ if [[ "$FORCE" == "1" || ! -f "$VENDOR/qemu-system-x86_64.wasm" || ! -f "$VENDOR
 	NEED_QEMU_BUILD=1
 fi
 NEED_GUEST=0
-GUEST_REVISION="linux-ps2-atkbd-v1"
+GUEST_REVISION="linux-ps2-atkbd-fbcon-v2"
 GUEST_STAMP="$GUEST/.build-revision"
 if [[ ! -f "$GUEST/bzImage" || ! -f "$GUEST/rootfs.bin" || ! -f "$GUEST_STAMP" || "$(cat "$GUEST_STAMP" 2>/dev/null || true)" != "$GUEST_REVISION" ]]; then
 	NEED_GUEST=1
@@ -163,9 +163,12 @@ PY
 
 # The upstream reference guest kernel disables the AT keyboard input stack
 # (CONFIG_INPUT_KEYBOARD, CONFIG_INPUT_EVDEV, CONFIG_SERIO_LIBPS2), so i8042
-# raises IRQ1 but no atkbd/input device exists for the VT console. Enable the
-# built-in drivers so PS/2 Enter and typing reach BusyBox on tty1.
-echo "Patching guest Linux config to enable i8042 AT/PS2 keyboard input ..."
+# raises IRQ1 but no atkbd/input device exists for the VT console. It also
+# omits the framebuffer console, so under U-Boot's VIDEO_TYPE_VLFB screen_info
+# tty0 falls back to a dummy console. Enable the built-in keyboard and
+# simplefb/fbcon drivers so PS/2 Enter and typing reach BusyBox on tty1 both
+# under SeaBIOS (vgacon) and U-Boot QFW (simplefb + fbcon).
+echo "Patching guest Linux config to enable i8042 AT/PS2 keyboard and fbcon ..."
 python3 - "$SRC/examples/x86_64/image/linux_x86_config" <<'PY'
 import sys
 
@@ -173,11 +176,24 @@ path = sys.argv[1]
 with open(path, encoding='utf-8') as f:
     lines = f.read().splitlines()
 
+# The guest Dockerfile runs `make all` on .config directly (no olddefconfig),
+# so Kconfig "select" and "default y" dependencies must be listed explicitly.
 required = {
     "CONFIG_INPUT_KEYBOARD": "y",
     "CONFIG_KEYBOARD_ATKBD": "y",
     "CONFIG_SERIO_LIBPS2": "y",
     "CONFIG_INPUT_EVDEV": "y",
+    "CONFIG_SYSFB": "y",
+    "CONFIG_SYSFB_SIMPLEFB": "y",
+    "CONFIG_FB_SIMPLE": "y",
+    "CONFIG_FB_CFB_FILLRECT": "y",
+    "CONFIG_FB_CFB_COPYAREA": "y",
+    "CONFIG_FB_CFB_IMAGEBLIT": "y",
+    "CONFIG_FRAMEBUFFER_CONSOLE": "y",
+    "CONFIG_VT_HW_CONSOLE_BINDING": "y",
+    "CONFIG_FONT_SUPPORT": "y",
+    "CONFIG_FONT_8x8": "y",
+    "CONFIG_FONT_8x16": "y",
 }
 out = []
 seen = set()

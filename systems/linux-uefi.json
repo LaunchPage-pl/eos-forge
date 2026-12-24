@@ -1,7 +1,7 @@
 {
   "schema": "forge-manifest/v1",
   "name": "linux-uefi-reference",
-  "description": "Experimental UEFI boot of the reference Linux guest: Das U-Boot loads the existing bzImage from QEMU fw_cfg and starts it with native x86 zboot; BusyBox rootfs stays on a virtio disk and the shell runs on the serial console.",
+  "description": "Experimental UEFI boot of the reference Linux guest: Das U-Boot loads the shared bzImage from QEMU fw_cfg and starts it with native x86 zboot; the BusyBox rootfs stays on a virtio disk, tty0 renders on the Bochs VBE framebuffer through Linux simplefb/fbcon with PS/2 keyboard input, and ttyS0 carries the kernel log.",
   "memory": 134217728,
   "bootOrder": "auto",
   "firmware": "uefi",
@@ -10,12 +10,12 @@
     "rom": "../machine/firmware/u-boot-x86_64-qfwlinux.rom"
   },
   "kernel": "../machine/guest/bzImage",
-  "cmdline": "earlyprintk=ttyS0,115200n8 console=tty0 console=ttyS0,115200n8 root=/dev/vda rootwait ro loglevel=7 noapic nolapic acpi=off notsc clocksource=jiffies lpj=1000000",
+  "cmdline": "earlyprintk=ttyS0,115200n8 console=ttyS0,115200n8 console=tty0 root=/dev/vda rootwait ro loglevel=7 noapic nolapic acpi=off notsc clocksource=jiffies lpj=1000000 disable_mtrr_trim",
   "media": [
     { "type": "hda", "url": "../machine/guest/rootfs.bin" }
   ],
   "display": { "width": 720, "height": 400, "depth": 32 },
-  "notes": "Experimental UEFI path (variant B): firmware u-boot ROM from scripts/build-uboot-qfw-linux-firmware.sh with BOOTCOMMAND qfw load + zboot, booting the unchanged machine/guest/bzImage (no CONFIG_EFI_STUB) and the same rootfs.bin as systems/linux.json. console=ttyS0 is last so BusyBox init opens /dev/console on the serial port: under U-Boot's VLFB screen_info the reference kernel has no fbcon/DRM and vgacon falls back to a dummy console, so tty0/VGA output is a separate video follow-up, not claimed here. The BIOS manifest systems/linux.json is untouched.",
+  "notes": "Experimental UEFI path (variant B): U-Boot ROM from scripts/build-uboot-qfw-linux-firmware.sh with BOOTCOMMAND qfw load + zboot 0x1000000 0x33c080 (qfw load restores bootargs from QEMU -append), booting the shared machine/guest/bzImage (6.1.0, no CONFIG_EFI_STUB; built by npm run qemu-assets with ATKBD/INPUT/EVDEV and sysfb/simplefb/fbcon and pinned by size and SHA256 in the ROM build script) and the same rootfs.bin as systems/linux.json. U-Boot's Bochs VBE mode is 1024x768x32; scripts/build-u-boot-firmware.sh with U_BOOT_SCREEN_INFO=1 patches setup_video() to fill Linux screen_info as VIDEO_TYPE_VLFB from the probed Bochs framebuffer (BAR0 0xd0000000, x8r8g8b8, stride 4096, lfb_size 0x30), so Linux registers simplefb as fb0 and tty0 is a real framebuffer console (fbcon); kernel log and the BusyBox shell are drawn on the VGA canvas and the PS/2 keyboard types into it. Console order matches systems/linux.json: earlyprintk=ttyS0 first for early boot, then console=ttyS0,115200n8 console=tty0; tty0 is last, so init opens /dev/console on tty0 (VGA/fbcon + PS/2) while ttyS0 stays a kernel serial console. disable_mtrr_trim is required because U-Boot leaves x86 MTRRs unset; without it kernel 6.1 trims e820 to last_pfn=0 and panics. The ROM also patches U-Boot qemu-x86_i440fx.dts PIRQ routing with 00:04.0 INTA -> PIRQD so virtio-blk gets an IRQ when QEMU places it in slot 4 (native QEMU with its default e1000 NIC); the in-browser harness places it at 00:03.0 (PIRQC), already routed upstream. The BIOS manifest systems/linux.json is untouched.",
   "author": "Szymon Izdebski",
   "license": "BSD-3-Clause"
 }

@@ -88,10 +88,12 @@ Validation (public `forge-manifest/v1` in `js/vnext.js` +
 ## 2. Building U-Boot (reproducible)
 
 `npm run firmware` (`scripts/build-firmware.sh`) builds all firmware assets in
-dependency order: the stock U-Boot ROM, the UEFI Shell and FAT disk images, and
-finally the QFW probe ROM plus `shellx64-bzimage.bin`. It needs Docker and
-network access; every pinned input is SHA256-verified and existing artifacts
-are reused. The individual steps can still be run directly:
+dependency order: the stock U-Boot ROM, the UEFI Shell and FAT disk images, the
+QFW probe ROM plus `shellx64-bzimage.bin`, and (when the guest `bzImage` from
+`npm run qemu-assets` is staged) the QFW Linux `zboot` ROM
+`u-boot-x86_64-qfwlinux.rom`. It needs Docker and network access; every pinned
+input is SHA256-verified and existing artifacts are reused. The individual
+steps can still be run directly:
 
 `scripts/build-u-boot-firmware.sh` builds Das U-Boot in an isolated Docker
 container (`ubuntu:24.04`) and writes:
@@ -152,6 +154,133 @@ Override `U_BOOT_SOURCE_DATE_EPOCH` for a custom build.
 Note: `scripts/config --set-str` passes its value through `sed`, where `&` means
 the whole match. The script escapes `&` and `\` before writing, so `&&` in the
 boot command is preserved literally.
+
+### QFW Linux `zboot` ROM (`u-boot-x86_64-qfwlinux.rom`)
+
+`scripts/build-uboot-qfw-linux-firmware.sh` builds the experimental UEFI-path
+ROM (manifest `systems/linux-uefi.json`) and is also invoked as step 4/4 of
+`npm run firmware` when `vendor/qemu_wasm/guest/bzImage` is staged. It pins the
+reference guest kernel by size and SHA256 (the build fails loudly if
+`npm run qemu-assets` produced a different `bzImage`), then builds U-Boot with
+`U_BOOT_VIDEO_BOCHS=1` (1024x768x32), `U_BOOT_SCREEN_INFO=1` and
+`U_BOOT_PIRQ_VIRTIO=1`. `qfw load` receives the kernel and cmdline through QEMU
+fw_cfg and `zboot` starts the bzImage via the legacy x86 boot protocol because
+the reference kernel has no `CONFIG_EFI_STUB`.
+
+Current pinned inputs and output:
+
+- guest kernel (`GUEST_REVISION=linux-ps2-atkbd-fbcon-v2` in
+  `scripts/fetch-qemu-assets.sh`): `vendor/qemu_wasm/guest/bzImage`,
+  `3391616` bytes, SHA256
+  `8c69737516203bf6d0d58ed326719b5d3974edab2d23866550ed4250781ca5c6`.
+- ROM: `vendor/qemu_wasm/firmware/u-boot-x86_64-qfwlinux.rom`,
+  `2097152` bytes, SHA256
+  `855e23075afded0b3aef932541f523390c63819cecc23af4fef8bb182bc0dc45`
+  (recorded with the build metadata in `u-boot-x86_64-qfwlinux.meta.json`).
+
+**Updating the pinned `bzImage`:** run `npm run qemu-assets` (or
+`bash scripts/fetch-qemu-assets.sh`) to rebuild the guest kernel and rootfs,
+then update `KERNEL_BYTES_EXPECTED` and `KERNEL_SHA256_EXPECTED` in
+`scripts/build-uboot-qfw-linux-firmware.sh` to the new `bzImage` size and
+SHA256. Rebuild the ROM with `FORCE=1 bash
+scripts/build-uboot-qfw-linux-firmware.sh` so the new `BOOTCOMMAND` carries the
+exact `zboot` size hex (`0x...`), and refresh the pinned ROM size/SHA256 above.
+Then run `npm run build:dist` to stage the ROM into
+`dist/machine/firmware/`. The build intentionally refuses a mismatched
+`bzImage` instead of passing a stale size to `zboot`.
+
+**`U_BOOT_SCREEN_INFO=1` (VGA/framebuffer handoff to Linux, qfwlinux only):**
+when `U_BOOT_VIDEO_BOCHS=1` is set, `scripts/build-u-boot-firmware.sh` patches
+`drivers/pci/pci_rom.c` `setup_video()` (marker `FORGE_SCREEN_INFO`). The patch
+reads `UCLASS_VIDEO` device 0 (`bochs_video`), takes `xsize`/`ysize`/
+`line_length` from `video_priv` and `plat->base` from the Bochs VBE BAR0 (the
+physical framebuffer address, `0xd0000000`), and fills Linux `screen_info` as
+`VIDEO_TYPE_VLFB`, 1024x768x32, stride 4096, XRGB8888 (`red 8@16`, `green 8@8`,
+`blue 8@0`, `rsvd 0@0`), with
+`lfb_size = ALIGN(stride * height, 64K) >> 16 = 0x30`. U-Boot calls
+`setup_video()` from `setup_zimage()` in `arch/x86/lib/zimage.c` during
+`zboot_setup()`, before `zboot_go()`. This is needed because
+`CONFIG_VIDEO_VESA` is disabled for Bochs VBE, so stock `setup_video()` leaves
+`screen_info` empty and Linux 6.1's `sysfb`/`simplefb`/`fbcon` never binds to
+`tty0`. Linux 6.1 `sysfb_parse_mode` requires the exact
+`SIMPLEFB_FORMATS` entry `'x8r8g8b8'` and
+`lfb_size << 16 >= height * stride` (`0x300000 == 0x300000`). The ROM metadata
+records this as `Linux screen_info handoff` in the `video` field. The guest
+kernel side of the handoff is `GUEST_REVISION=linux-ps2-atkbd-fbcon-v2`, which
+enables `CONFIG_SYSFB`, `CONFIG_SYSFB_SIMPLEFB`, `CONFIG_FB_SIMPLE`, the CFB
+fillrect/copyarea/imageblit helpers, `CONFIG_FRAMEBUFFER_CONSOLE`,
+`CONFIG_VT_HW_CONSOLE_BINDING`, `CONFIG_FONT_8x8` and `CONFIG_FONT_8x16`, along
+with `CONFIG_INPUT_KEYBOARD`, `CONFIG_KEYBOARD_ATKBD`, `CONFIG_SERIO_LIBPS2`
+and `CONFIG_INPUT_EVDEV` for PS/2 input. Browser-runtime `tty0`/VGA + PS/2
+operation is confirmed by the live in-browser QA smoke described below
+(`qa/20261224-uefi-fbcon-v2/` under the shared investigation folder).
+
+**`disable_mtrr_trim` (required kernel cmdline parameter):** U-Boot leaves the
+x86 MTRRs unset, so Linux 6.1 warns `CPU MTRRs don't cover all of memory` and
+rewrites e820 to reserve all RAM (`last_pfn = 0x0`), then panics before VFS
+(`No sub-1M memory is available for the trampoline` / NULL pointer
+dereference). `systems/linux-uefi.json` includes `disable_mtrr_trim` to prevent
+this; removing it reproduces the early panic.
+
+**UEFI console configuration:** the ROM's `CONFIG_BOOTCOMMAND` is
+`setenv stdout vidconsole,serial; setenv stderr vidconsole,serial; setenv bootargs; echo QFW_BOOT; qfw cpus; qfw load 0x1000000 0x2000000; zboot 0x1000000 0x33c080`.
+`0x33c080` is the pinned `bzImage` size in hex (`3391616` bytes); `qfw load`
+sets `filesize` to the payload without the setup header, so `zboot` receives the
+full size explicitly. `systems/linux-uefi.json` uses
+`earlyprintk=ttyS0,115200n8 console=ttyS0,115200n8 console=tty0` (plus
+`root=/dev/vda rootwait ro ... disable_mtrr_trim`), matching the BIOS manifest
+`systems/linux.json`: `earlyprintk=ttyS0` provides early boot output,
+`console=ttyS0,115200n8` keeps the kernel log on serial, and `console=tty0` is
+last so BusyBox init opens `/dev/console` on `tty0` (VGA/fbcon + PS/2).
+
+**Verification status for this console path (native QEMU and browser live QA):**
+native QEMU with ROM
+`855e23075afded0b3aef932541f523390c63819cecc23af4fef8bb182bc0dc45` and
+`bzImage` `8c69737516203bf6d0d58ed326719b5d3974edab2d23866550ed4250781ca5c6`
+confirms `simple-framebuffer simple-framebuffer.0: framebuffer at 0xd0000000,
+0x300000 bytes`, `format=x8r8g8b8, mode=1024x768x32, linelength=4096`,
+`Console: switching to colour frame buffer device 128x48`, `fb0: simplefb
+registered!`, `VFS: Mounted root`, and `AT Translated Set 2 keyboard`, with no
+`can't find IRQ` / `-28` error (virtio-blk at 00:04.0). An HMP `screendump`
+plus `sendkey` test on that 1024x768 Bochs VBE display shows the fbcon kernel
+log and `Please press Enter to activate this console.`, then PS/2 Enter and
+`uname -a` on `tty0` produce
+`Linux localhost 6.1.0 #1 SMP PREEMPT_DYNAMIC Thu Dec 24 14:25:24 UTC 2026
+x86_64 GNU/Linux` and the `~ #` prompt (evidence: `serial.log` and `fb-02.png`
+in `qa/20261224-uefi-fbcon/native/` under the shared investigation folder).
+In-browser live QA (Playwright Chromium over HTTP from `dist`,
+`crossOriginIsolated: true`, OffscreenCanvas in a worker) confirms the same path
+with ROM `855e23075afded0b3aef932541f523390c63819cecc23af4fef8bb182bc0dc45`
+and `bzImage`
+`8c69737516203bf6d0d58ed326719b5d3974edab2d23866550ed4250781ca5c6` on
+`systems/linux-uefi.json` (`disable_mtrr_trim`,
+`console=ttyS0,115200n8 console=tty0`): `input: AT Translated Set 2 keyboard`,
+`Console: switching to colour frame buffer device 128x48`,
+`simple-framebuffer simple-framebuffer.0: fb0: simplefb registered!`,
+`VFS: Mounted root (ext2) readonly on device 254:0`, and `Run /bin/init as init
+process`, with no MTRR/e820 panic. PS/2 Enter and `uname -a` produced exactly
+20 `INPUT_KEY_RPC`, 0 `serial.send` calls and 0 console errors; the 1024x768
+canvas (real `putImageData`, no placeholder) shows the BusyBox prompt,
+`~ # uname -a` and `Linux localhost 6.1.0 ...`. Note a known display size
+split: the manifest `display` declares 720x400 (VGA text-mode CSS), whereas
+fbcon switches the Bochs VBE frame buffer to 1024x768 (`128x48` characters of
+8x16); the smoke canvas uses 1024x768 and renders the full fbcon text without
+clipping. The shared `bzImage` v2 also shows no BIOS regression (both cmdline
+variants, Q0-Q10). Evidence: `result.md` and `smoke/` (`serial.txt`,
+`console.log`, canvas PNGs) in `qa/20261224-uefi-fbcon-v2/` under the shared
+investigation folder.
+
+`U_BOOT_PIRQ_VIRTIO=1` injects one extra `intel,pirq-routing` entry into
+`arch/x86/dts/qemu-x86_i440fx.dts` before building:
+`PCI_BDF(0, 4, 0) INTA PIRQD` (marker `FORGE_VIRTIO_PIRQ`). QEMU's i440FX
+PIRQ router maps slot 4 INTA to PIRQD (`(0 + 4 - 1) & 3`), shared with UHCI.
+Without ACPI (`CONFIG_ACPI=n`) the Linux guest relies on the `$PIR` table and
+U-Boot's PIIX `INTERRUPT_LINE` programming; upstream U-Boot routes only UHCI
+(00:01.2) and e1000 (00:03.0). In the browser harness virtio-blk sits at
+00:03.0 (already covered by the e1000 entry), but native QEMU with its default
+e1000 NIC places it at 00:04.0, where the missing PIRQ entry makes `virtio_blk`
+probe fail with `virtio-pci: can't find IRQ for PCI INT A` / `error -28`. The
+ROM metadata records the applied patch as `"pirq_routing"`.
 
 ## 3. FAT disk with a real EFI Shell
 

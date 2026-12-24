@@ -35,6 +35,16 @@ U_BOOT_ARTIFACT="${U_BOOT_ARTIFACT:-u-boot-x86_64.rom}"
 U_BOOT_VIDEO_BOCHS="${U_BOOT_VIDEO_BOCHS:-0}"
 U_BOOT_BOCHS_X="${U_BOOT_BOCHS_X:-1024}"
 U_BOOT_BOCHS_Y="${U_BOOT_BOCHS_Y:-768}"
+# Optional Linux zboot screen_info handoff from the probed Bochs VBE video
+# device. Because CONFIG_VIDEO_VESA is disabled for Bochs VBE, the stock
+# pci_rom.c setup_video() reads an empty mode_info and leaves screen_info
+# unset, so Linux 6.1's sysfb/simplefb/fbcon never binds to tty0.
+U_BOOT_SCREEN_INFO="${U_BOOT_SCREEN_INFO:-0}"
+# Optional QEMU i440FX PIRQ routing entry for the virtio-blk-pci slot used by
+# the QFW Linux guest (00:04.0 INTA -> PIRQD). Without it U-Boot's $PIR table
+# and PIIX INTERRUPT_LINE cover only UHCI and e1000, so a guest kernel without
+# ACPI (CONFIG_ACPI=n) cannot route virtio INTx and virtio_blk probe fails.
+U_BOOT_PIRQ_VIRTIO="${U_BOOT_PIRQ_VIRTIO:-0}"
 # Pin the U-Boot version timestamp by default so repeated builds are
 # bit-identical and match the hashes pinned by the QFW generators.
 U_BOOT_REPRODUCIBLE="${U_BOOT_REPRODUCIBLE:-1}"
@@ -143,6 +153,78 @@ if 'FORGE_AR_FIX' not in s:
 PY
 )"
 
+# QFW Linux guest quirk: the upstream qemu-x86_i440fx.dts routes only the PIIX
+# UHCI (00:01.2 INTD -> PIRQD) and e1000 (00:03.0 INTA -> PIRQC). The guest
+# virtio-blk-pci sits at 00:04.0; QEMU's pc_pci_slot_get_pirq maps its INTA to
+# PIRQD ((0 + slot 4 - 1) & 3 = 3), shared with UHCI. With ACPI disabled the
+# reference Linux kernel has no other IRQ routing source, so publish this slot
+# in the $PIR table and let U-Boot program the PIIX interrupt line register.
+PIRQ_VIRTIO_PATCH_PY="$(cat <<'PY'
+import pathlib
+p = pathlib.Path('arch/x86/dts/qemu-x86_i440fx.dts')
+s = p.read_text(encoding='utf-8')
+if 'FORGE_VIRTIO_PIRQ' not in s:
+    needle = ('\t\t\t\t\t/* e1000 NIC */\n'
+              '\t\t\t\t\tPCI_BDF(0, 3, 0) INTA PIRQC\n')
+    if needle not in s:
+        raise SystemExit('qemu-x86_i440fx.dts pirq-routing context not found')
+    extra = ('\t\t\t\t\t/* FORGE_VIRTIO_PIRQ: QFW Linux virtio-blk-pci slot */\n'
+             '\t\t\t\t\tPCI_BDF(0, 4, 0) INTA PIRQD\n')
+    s = s.replace(needle, needle + extra, 1)
+    p.write_text(s, encoding='utf-8', newline='')
+    print('Patched qemu-x86_i440fx.dts PIRQ routing for virtio 00:04.0 INTA -> PIRQD')
+PY
+)"
+
+SCREEN_INFO_PATCH_PY="$(cat <<'PY'
+import pathlib, re
+p = pathlib.Path('drivers/pci/pci_rom.c')
+s = p.read_text(encoding='utf-8')
+if 'FORGE_SCREEN_INFO' not in s:
+    start = s.index('void setup_video(struct screen_info *screen_info)\n{')
+    end = s.index('\nint dm_pci_run_vga_bios(', start)
+    replacement = '''void setup_video(struct screen_info *screen_info)
+{
+	/* FORGE_SCREEN_INFO: hand off the probed Bochs VBE framebuffer to
+	 * Linux zboot as VIDEO_TYPE_VLFB so sysfb/simplefb/fbcon can bind
+	 * to tty0 (stock mode_info stays empty without CONFIG_VIDEO_VESA).
+	 */
+	struct udevice *dev;
+	struct video_priv *uc_priv;
+	struct video_uc_plat *plat;
+
+	if (uclass_get_device(UCLASS_VIDEO, 0, &dev))
+		return;
+	uc_priv = dev_get_uclass_priv(dev);
+	plat = dev_get_uclass_plat(dev);
+	if (!uc_priv->xsize || !uc_priv->ysize || !plat->base)
+		return;
+
+	screen_info->orig_video_isVGA = VIDEO_TYPE_VLFB;
+	screen_info->lfb_width = uc_priv->xsize;
+	screen_info->lfb_height = uc_priv->ysize;
+	screen_info->lfb_depth = 32;
+	screen_info->lfb_linelength = uc_priv->line_length;
+	screen_info->lfb_base = plat->base;
+	screen_info->lfb_size =
+		((screen_info->lfb_linelength * screen_info->lfb_height + 65535)
+		 & ~65535) >> 16;
+	screen_info->red_size = 8;
+	screen_info->red_pos = 16;
+	screen_info->green_size = 8;
+	screen_info->green_pos = 8;
+	screen_info->blue_size = 8;
+	screen_info->blue_pos = 0;
+	screen_info->rsvd_size = 0;
+	screen_info->rsvd_pos = 0;
+}
+'''
+    s = s[:start] + replacement + s[end + 1:]
+    p.write_text(s, encoding='utf-8', newline='')
+    print('Patched pci_rom.c setup_video() for Bochs VBE Linux screen_info')
+PY
+)"
+
 echo "Building in Docker..."
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
 	-e "U_BOOT_BOOTCMD=$U_BOOT_BOOTCMD" \
@@ -151,9 +233,13 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
 	-e "U_BOOT_VIDEO_BOCHS=$U_BOOT_VIDEO_BOCHS" \
 	-e "U_BOOT_BOCHS_X=$U_BOOT_BOCHS_X" \
 	-e "U_BOOT_BOCHS_Y=$U_BOOT_BOCHS_Y" \
+	-e "U_BOOT_SCREEN_INFO=$U_BOOT_SCREEN_INFO" \
+	-e "U_BOOT_PIRQ_VIRTIO=$U_BOOT_PIRQ_VIRTIO" \
 	-e "U_BOOT_REPRODUCIBLE=$U_BOOT_REPRODUCIBLE" \
 	-e "SOURCE_DATE_EPOCH_VALUE=$SOURCE_DATE_EPOCH_VALUE" \
 	-e "BOCHS_AR_PATCH_PY=$BOCHS_AR_PATCH_PY" \
+	-e "SCREEN_INFO_PATCH_PY=$SCREEN_INFO_PATCH_PY" \
+	-e "PIRQ_VIRTIO_PATCH_PY=$PIRQ_VIRTIO_PATCH_PY" \
 	-v "$SRC_DIR:/src" -w /src ubuntu:24.04 bash -lc '
 	set -euo pipefail
 	export DEBIAN_FRONTEND=noninteractive
@@ -200,10 +286,16 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
 	fi
 	if [[ "${U_BOOT_VIDEO_BOCHS:-0}" == "1" ]]; then
 		printf "%s\n" "$BOCHS_AR_PATCH_PY" | python3 -
+		if [[ "${U_BOOT_SCREEN_INFO:-0}" == "1" ]]; then
+			printf "%s\n" "$SCREEN_INFO_PATCH_PY" | python3 -
+		fi
 		./scripts/config --enable CONFIG_VIDEO_BOCHS
 		./scripts/config --set-val CONFIG_VIDEO_BOCHS_SIZE_X "$U_BOOT_BOCHS_X"
 		./scripts/config --set-val CONFIG_VIDEO_BOCHS_SIZE_Y "$U_BOOT_BOCHS_Y"
 		./scripts/config --disable CONFIG_VIDEO_VESA || true
+	fi
+	if [[ "${U_BOOT_PIRQ_VIRTIO:-0}" == "1" ]]; then
+		printf "%s\n" "$PIRQ_VIRTIO_PATCH_PY" | python3 -
 	fi
 	if [[ -n "${U_BOOT_BOOTCMD:-}" ]]; then
 		./scripts/config --set-str CONFIG_BOOTCOMMAND "$ESCAPED_BOOTCMD"
@@ -216,6 +308,10 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
 cp "$TMP/u-boot/u-boot.rom" "$OUT_ROM"
 SIZE="$(wc -c < "$OUT_ROM" | tr -d ' ')"
 SHA256="$(sha256sum "$OUT_ROM" | awk '{print $1}')"
+PIRQ_FIELD=""
+if [[ "$U_BOOT_PIRQ_VIRTIO" == "1" ]]; then
+	PIRQ_FIELD=$',\n  "pirq_routing": "virtio-blk-pci 00:04.0 INTA -> PIRQD (qemu-x86_i440fx.dts patch)"'
+fi
 
 cat > "$OUT_META" <<META
 {
@@ -225,10 +321,10 @@ cat > "$OUT_META" <<META
   "source_commit": "$ACTUAL_COMMIT",
   "source_describe": "$ACTUAL_DESC",
   "config": "$U_BOOT_CONFIG",
-  "video": "$(if [[ "$U_BOOT_VIDEO_BOCHS" == "1" ]]; then echo "bochs-vbe ${U_BOOT_BOCHS_X}x${U_BOOT_BOCHS_Y}x32 (AR flip-flop reset, VESA disabled)"; else echo "stock"; fi)",
+  "video": "$(if [[ "$U_BOOT_VIDEO_BOCHS" == "1" ]]; then echo "bochs-vbe ${U_BOOT_BOCHS_X}x${U_BOOT_BOCHS_Y}x32 (AR flip-flop reset, VESA disabled$(if [[ "$U_BOOT_SCREEN_INFO" == "1" ]]; then echo ", Linux screen_info handoff"; fi))"; else echo "stock"; fi)",
   "reproducible": $([[ "$U_BOOT_REPRODUCIBLE" == "1" ]] && echo true || echo false),
   "source_date_epoch": $SOURCE_DATE_EPOCH_VALUE,
-  "boot_command": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$U_BOOT_BOOTCMD"),
+  "boot_command": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$U_BOOT_BOOTCMD")$PIRQ_FIELD,
   "build_env": "docker ubuntu:24.04",
   "size_bytes": $SIZE,
   "sha256": "$SHA256",
