@@ -12,5 +12,7 @@
     "rom": "../machine/firmware/u-boot-x86_64-qfwvga.rom"
   },
   "display": { "width": 1024, "height": 768, "depth": 32, "backend": "sdl" },
-  "input": { "backend": "sdl", "keyboard": "sdl", "mouse": "sdl" }
+  "input": { "backend": "sdl", "keyboard": "sdl", "mouse": "sdl" },
+  "author": "Szymon Izdebski",
+  "license": "BSD-3-Clause"
 }

@@ -365,7 +365,7 @@ stateDiagram-v2
 
 ```bash
 npm run qemu-assets  # one time: QEMU WASM + guest (requires Docker + network)
-npm run qfw-firmware # build QFW U-Boot ROM + Shell payload for EFI Shell
+npm run firmware     # one time: U-Boot ROMs, EFI Shell + FAT images (Docker + network)
 npm run build        # C3 → WASM
 npm test             # C3, host, SDK and Inspector tests (63/63 Node tests reported)
 npm run test:inspector  # build dist/ + Inspector tests only

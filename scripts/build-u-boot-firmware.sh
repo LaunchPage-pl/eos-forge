@@ -35,8 +35,9 @@ U_BOOT_ARTIFACT="${U_BOOT_ARTIFACT:-u-boot-x86_64.rom}"
 U_BOOT_VIDEO_BOCHS="${U_BOOT_VIDEO_BOCHS:-0}"
 U_BOOT_BOCHS_X="${U_BOOT_BOCHS_X:-1024}"
 U_BOOT_BOCHS_Y="${U_BOOT_BOCHS_Y:-768}"
-# Pin the U-Boot version timestamp so repeated builds are bit-identical.
-U_BOOT_REPRODUCIBLE="${U_BOOT_REPRODUCIBLE:-0}"
+# Pin the U-Boot version timestamp by default so repeated builds are
+# bit-identical and match the hashes pinned by the QFW generators.
+U_BOOT_REPRODUCIBLE="${U_BOOT_REPRODUCIBLE:-1}"
 FORCE="${FORCE:-0}"
 
 OUT_DIR="$ROOT/vendor/qemu_wasm/firmware"
@@ -83,7 +84,16 @@ if [[ -n "$U_BOOT_COMMIT" ]]; then
 fi
 ACTUAL_COMMIT="$(git -C "$TMP/u-boot" rev-parse HEAD)"
 ACTUAL_DESC="$(git -C "$TMP/u-boot" describe --always --tags --dirty 2>/dev/null || echo "$ACTUAL_COMMIT")"
+# SOURCE_DATE_EPOCH used for reproducible builds. Defaults to the U-Boot
+# commit timestamp; override with U_BOOT_SOURCE_DATE_EPOCH to reproduce a
+# specific upstream release binary (see scripts/build-firmware.sh).
+SOURCE_DATE_EPOCH_VALUE="${U_BOOT_SOURCE_DATE_EPOCH:-$(git -C "$TMP/u-boot" log -1 --format=%ct)}"
 echo "Commit: $ACTUAL_COMMIT ($ACTUAL_DESC)"
+# U-Boot's scripts/setlocalversion runs `git status` over the source tree.
+# On Docker Desktop Windows bind mounts that scan can take >10 minutes. The
+# commit/version were already captured and the timestamp is passed explicitly,
+# so drop .git before building to keep clean-clone builds practical.
+rm -rf "$TMP/u-boot/.git"
 
 # Docker volume paths: docker.exe on Windows needs Windows paths. Git Bash
 # (MSYS) otherwise rewrites container paths such as `-w /src` into `C:/.../src`.
@@ -132,7 +142,6 @@ if 'FORGE_AR_FIX' not in s:
     print('Patched bochs.c attribute-controller flip-flop reset')
 PY
 )"
-SOURCE_DATE_EPOCH_VALUE="$(git -C "$TMP/u-boot" log -1 --format=%ct)"
 
 echo "Building in Docker..."
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
@@ -143,6 +152,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
 	-e "U_BOOT_BOCHS_X=$U_BOOT_BOCHS_X" \
 	-e "U_BOOT_BOCHS_Y=$U_BOOT_BOCHS_Y" \
 	-e "U_BOOT_REPRODUCIBLE=$U_BOOT_REPRODUCIBLE" \
+	-e "SOURCE_DATE_EPOCH_VALUE=$SOURCE_DATE_EPOCH_VALUE" \
 	-e "BOCHS_AR_PATCH_PY=$BOCHS_AR_PATCH_PY" \
 	-v "$SRC_DIR:/src" -w /src ubuntu:24.04 bash -lc '
 	set -euo pipefail
@@ -151,6 +161,21 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
 	apt-get install -y --no-install-recommends \
 		build-essential bc bison flex python3 python3-dev python3-setuptools \
 		libssl-dev libgnutls28-dev uuid-dev pkg-config git ca-certificates make swig >/dev/null
+	# Git for Windows without native symlink support checks out repository
+	# symlinks as one-line text files (e.g. tools/binman/binman -> main.py).
+	# Materialize the Python helper links inside the container so Git Bash
+	# builds behave like a Linux clone.
+	for link in tools/binman/binman tools/buildman/buildman tools/dtoc/dtoc tools/dtoc/test_fdt tools/patman/patman tools/u_boot_pylib/u_boot_pylib; do
+		if [ -f "$link" ] && [ ! -L "$link" ]; then
+			target="$(cat "$link" 2>/dev/null || true)"
+			dir="$(dirname "$link")"
+			if [ -n "$target" ] && [ -e "$dir/$target" ] && [ "$(wc -l < "$link")" -eq 0 ]; then
+				rm -f "$link"
+				ln -s "$target" "$link" 2>/dev/null || cp "$dir/$target" "$link"
+				chmod +x "$link"
+			fi
+		fi
+	done
 	make "$U_BOOT_CONFIG"
 	# The selected QEMU defconfig enables EFI loader support in modern U-Boot.
 	# Keep config explicit/visible for audit.
@@ -168,7 +193,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$DOCKER" run --rm \
 	./scripts/config --disable CONFIG_VIRTIO_PCI_LEGACY || true
 	./scripts/config --enable CONFIG_VIRTIO_PCI || true
 	if [[ "${U_BOOT_REPRODUCIBLE:-0}" == "1" ]]; then
-		EPOCH="$(git log -1 --format=%ct)"
+		EPOCH="${SOURCE_DATE_EPOCH_VALUE:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 		export SOURCE_DATE_EPOCH="$EPOCH"
 		export KBUILD_BUILD_TIMESTAMP="@$EPOCH"
 		echo "Reproducible build timestamp: $KBUILD_BUILD_TIMESTAMP"

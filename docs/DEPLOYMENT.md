@@ -8,7 +8,7 @@ virtualization is required.
 
 ```bash
 npm run qemu-assets   # one time: builds QEMU WASM + generated Linux guest (Docker + network)
-npm run qfw-firmware  # optional: U-Boot QFW/VBE ROMs + EFI Shell payload
+npm run firmware      # one time: U-Boot ROMs, EFI Shell + FAT images (Docker + network)
 npm run build:dist    # reproducible core + SDK build into dist/
 ```
 

@@ -11,5 +11,7 @@
     { "type": "hda", "url": "../machine/guest/rootfs.bin" }
   ],
   "display": { "width": 720, "height": 400, "depth": 32 },
-  "notes": "These guest assets are produced by npm run qemu-assets and copied to /machine/guest/ by npm run build:dist. No installation media is downloaded from a third party."
+  "notes": "These guest assets are produced by npm run qemu-assets and copied to /machine/guest/ by npm run build:dist. No installation media is downloaded from a third party.",
+  "author": "Szymon Izdebski",
+  "license": "BSD-3-Clause"
 }

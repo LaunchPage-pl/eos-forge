@@ -4,7 +4,7 @@
 
 ```bash
 npm run qemu-assets     # one time: QEMU WASM + guest (Docker + network)
-npm run qfw-firmware    # EFI Shell: U-Boot QFW ROM + Shell payload
+npm run firmware        # one time: U-Boot ROMs, EFI Shell + FAT images (Docker + network)
 npm run build           # C3 → build/eos-forge.wasm + build/eos-forge.cjs
 npm test                # host, SDK and Inspector tests (63/63 Node tests reported)
 npm run test:inspector  # build dist/ + Inspector tests only
@@ -44,6 +44,15 @@ run on Windows.
 
    The script skips artifacts that are already built; force a rebuild with
    `FORCE=1 npm run qemu-assets`.
+
+   Then build the firmware assets (once, requires Docker + network):
+   ```bash
+   npm run firmware
+   ```
+   This builds `u-boot-x86_64.rom`, downloads and stages `shellx64.efi`, creates
+   the FAT disk images and generates `u-boot-x86_64-qfwprobe.rom` plus
+   `shellx64-bzimage.bin` under `vendor/qemu_wasm/firmware/`. All inputs are
+   SHA256-verified; no manual artifact copying is needed.
 
 4. **No manual guest image preparation is needed** — `examples/basic/config.json`
    points at `vendor/qemu_wasm/guest/` generated in step 3.

@@ -5,8 +5,11 @@
 # EFI/BOOT/BOOTIA32.EFI.
 #
 # Output:
+#   vendor/qemu_wasm/firmware/shellx64.efi
 #   vendor/qemu_wasm/firmware/efi-shell-disk.img
 #   vendor/qemu_wasm/firmware/efi-shell-disk.meta.json
+#   vendor/qemu_wasm/firmware/efi-superfloppy.img
+#   vendor/qemu_wasm/firmware/efi-superfloppy.meta.json
 #
 set -euo pipefail
 
@@ -38,16 +41,16 @@ SHELL_SHA256="${SHELL_SHA256:-$SHELL_SHA256_DEFAULT}"
 DISK_MIB="${DISK_MIB:-32}"
 SUPERFLOPPY_MIB="${SUPERFLOPPY_MIB:-16}"
 PART_START_LBA=2048
-# Leave room for the GPT backup header/table at the end of the disk.
-PART_END_LBA=-34
+# Leave room for the GPT backup partition array and header at the end of the disk.
+TAIL_RESERVE=34
 
 OUT_DIR="$ROOT/vendor/qemu_wasm/firmware"
+OUT_SHELL="$OUT_DIR/$SHELL_FILE"
 OUT_DISK="$OUT_DIR/efi-shell-disk.img"
 OUT_META="$OUT_DIR/efi-shell-disk.meta.json"
 OUT_FLOPPY="$OUT_DIR/efi-superfloppy.img"
 OUT_FLOPPY_META="$OUT_DIR/efi-superfloppy.meta.json"
 
-command -v sgdisk >/dev/null || { echo "error: sgdisk is required" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "error: python3 is required" >&2; exit 1; }
 mkdir -p "$OUT_DIR"
 
@@ -61,10 +64,92 @@ if [[ "$ACTUAL_SHA" != "$SHELL_SHA256" ]]; then
 	echo "error: $SHELL_FILE SHA256 mismatch: expected $SHELL_SHA256, got $ACTUAL_SHA" >&2
 	exit 1
 fi
+cp "$TMP/$SHELL_FILE" "$OUT_SHELL"
+echo "Staged $OUT_SHELL"
 
 echo "Creating ${DISK_MIB} MiB GPT image with an EFI System Partition..."
 dd if=/dev/zero of="$TMP/disk.img" bs=1M count="$DISK_MIB" status=none
-sgdisk -n "1:${PART_START_LBA}:${PART_END_LBA}" -t 1:EF00 -c 1:EFI-SHELL "$TMP/disk.img" >/dev/null
+# Write a deterministic protective MBR + primary/backup GPT. Using Python
+# avoids a host sgdisk/gdisk dependency on Windows Git Bash and makes the
+# GUIDs and image bytes reproducible across machines.
+python3 - "$TMP/disk.img" "$DISK_MIB" "$PART_START_LBA" "$TAIL_RESERVE" <<'PY'
+import pathlib, struct, sys, zlib
+
+path = pathlib.Path(sys.argv[1])
+disk_mib, start_lba, tail_reserve = map(int, sys.argv[2:5])
+sector = 512
+disk = bytearray(path.read_bytes())
+total = len(disk) // sector
+if total != disk_mib * 1024 * 1024 // sector:
+    raise SystemExit(f"unexpected disk size: {len(disk)} bytes")
+
+part_sectors = total - start_lba - tail_reserve
+part_first = start_lba
+part_last = part_first + part_sectors - 1
+
+entries_lba = 2
+num_entries = 128
+entry_size = 128
+entry_bytes = num_entries * entry_size
+entries_sectors = (entry_bytes + sector - 1) // sector
+first_usable = entries_lba + entries_sectors
+backup_entries_lba = total - 1 - entries_sectors
+backup_header_lba = total - 1
+last_usable = backup_entries_lba - 1
+
+# Deterministic GUIDs (stored in on-disk mixed-endian byte order).
+disk_guid = bytes.fromhex("c7e107a5fbc2574fab244ce9d641f111")
+part_guid = bytes.fromhex("fd33e45195e9ce43a3b6706e28110ad3")
+esp_type = bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
+
+entry = bytearray(entry_size)
+entry[0:16] = esp_type
+entry[16:32] = part_guid
+struct.pack_into("<QQ", entry, 32, part_first, part_last)
+name = "EFI-SHELL".encode("utf-16le")
+entry[56:56 + len(name)] = name
+entries = bytearray(entry_bytes)
+entries[:entry_size] = entry
+entries_crc = zlib.crc32(entries) & 0xffffffff
+
+def gpt_header(current_lba, backup_lba, entries_lba):
+    header = bytearray(sector)
+    header[0:8] = b"EFI PART"
+    struct.pack_into("<I", header, 8, 0x00010000)
+    struct.pack_into("<I", header, 12, 92)
+    struct.pack_into("<I", header, 16, 0)  # header CRC placeholder
+    struct.pack_into("<I", header, 20, 0)
+    struct.pack_into("<Q", header, 24, current_lba)
+    struct.pack_into("<Q", header, 32, backup_lba)
+    struct.pack_into("<Q", header, 40, first_usable)
+    struct.pack_into("<Q", header, 48, last_usable)
+    header[56:72] = disk_guid
+    struct.pack_into("<Q", header, 72, entries_lba)
+    struct.pack_into("<I", header, 80, num_entries)
+    struct.pack_into("<I", header, 84, entry_size)
+    struct.pack_into("<I", header, 88, entries_crc)
+    crc = zlib.crc32(header[:92]) & 0xffffffff
+    struct.pack_into("<I", header, 16, crc)
+    return header
+
+mbr = bytearray(sector)
+struct.pack_into(
+    "<B3sB3sII", mbr, 446,
+    0x00, b"\x00\x02\x00", 0xEE, b"\xff\xff\xff",
+    1, min(total - 1, 0xFFFFFFFF),
+)
+mbr[510:512] = b"\x55\xaa"
+
+disk[0:sector] = mbr
+disk[sector:2 * sector] = gpt_header(1, backup_header_lba, entries_lba)
+disk[entries_lba * sector:entries_lba * sector + entry_bytes] = entries
+disk[backup_entries_lba * sector:backup_entries_lba * sector + entry_bytes] = entries
+disk[backup_header_lba * sector:(backup_header_lba + 1) * sector] = gpt_header(
+    backup_header_lba, 1, backup_entries_lba
+)
+path.write_bytes(disk)
+print(f"  GPT partition LBA {part_first}..{part_last} ({part_sectors} sectors)")
+PY
 
 cat > "$TMP/make-fat.py" <<'PY'
 import struct, sys
@@ -177,7 +262,7 @@ open(out, 'wb').write(img)
 PY
 
 python3 "$TMP/make-fat.py" "$TMP/$SHELL_FILE" "$TMP/part.img" \
-	"$DISK_MIB" "$PART_START_LBA" 34 "$BOOT_FILE"
+	"$DISK_MIB" "$PART_START_LBA" "$TAIL_RESERVE" "$BOOT_FILE"
 
 dd if="$TMP/part.img" of="$TMP/disk.img" bs=512 seek="$PART_START_LBA" conv=notrunc status=none
 cp "$TMP/disk.img" "$OUT_DISK"

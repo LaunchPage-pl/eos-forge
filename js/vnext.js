@@ -103,10 +103,16 @@ function validateManifest(input, baseUrl) {
 	if (isPlainObject(input.uefi) && (input.uefi.backend === 'ovmf' || input.uefi.code !== undefined || input.uefi.vars !== undefined)) {
 		throw new ForgeManifestError(OVMF_REMOVED_ERROR);
 	}
-	const allowed = new Set(['schema','name','description','notes','memory','template','bootOrder','firmware','uefi','kernel','initrd','cmdline','media','display','input']);
+	const allowed = new Set(['schema','name','description','notes','author','license','memory','template','bootOrder','firmware','uefi','kernel','initrd','cmdline','media','display','input']);
 	for (const key of Object.keys(input)) if (!allowed.has(key)) throw new ForgeManifestError(`Manifest contains unknown key "${key}"`);
 	if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 63) {
 		throw new ForgeManifestError('Manifest "name" is required (1..63 characters)');
+	}
+	for (const key of ['author', 'license']) {
+		const value = input[key];
+		if (value !== undefined && (typeof value !== 'string' || !value.trim() || value.length > 256)) {
+			throw new ForgeManifestError(`Manifest "${key}" must be a non-empty string of at most 256 characters`);
+		}
 	}
 	if (input.template === true) throw new ForgeManifestError('Manifest template must be false or omitted');
 	const memory = input.memory ?? 134217728;

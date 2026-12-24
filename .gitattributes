@@ -1,0 +1,5 @@
+# Keep text files LF in the repository and on every checkout, regardless of
+# core.autocrlf on Windows. Shell scripts must be LF: a CRLF shebang/body makes
+# bash fail with "set: pipefail: invalid option name".
+* text=auto eol=lf
+*.sh text eol=lf

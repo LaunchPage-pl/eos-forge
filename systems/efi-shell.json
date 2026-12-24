@@ -13,5 +13,7 @@
     { "type": "hda", "url": "../machine/firmware/efi-superfloppy.img", "transport": "modern" }
   ],
   "display": { "width": 1024, "height": 768, "depth": 32 },
-  "notes": "U-Boot boots and serial output works, but the EFI Shell prompt is not yet confirmed because of virtio/FAT limitations in this qemu-wasm build. Requires /machine/firmware/u-boot-x86_64.rom and the FAT superfloppy image with EFI/BOOT/BOOTX64.EFI."
+  "notes": "U-Boot boots and serial output works, but the EFI Shell prompt is not yet confirmed because of virtio/FAT limitations in this qemu-wasm build. Requires /machine/firmware/u-boot-x86_64.rom and the FAT superfloppy image with EFI/BOOT/BOOTX64.EFI.",
+  "author": "Szymon Izdebski",
+  "license": "BSD-3-Clause"
 }

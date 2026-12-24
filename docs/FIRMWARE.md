@@ -87,6 +87,12 @@ Validation (public `forge-manifest/v1` in `js/vnext.js` +
 
 ## 2. Building U-Boot (reproducible)
 
+`npm run firmware` (`scripts/build-firmware.sh`) builds all firmware assets in
+dependency order: the stock U-Boot ROM, the UEFI Shell and FAT disk images, and
+finally the QFW probe ROM plus `shellx64-bzimage.bin`. It needs Docker and
+network access; every pinned input is SHA256-verified and existing artifacts
+are reused. The individual steps can still be run directly:
+
 `scripts/build-u-boot-firmware.sh` builds Das U-Boot in an isolated Docker
 container (`ubuntu:24.04`) and writes:
 
@@ -125,8 +131,9 @@ the container:
 uuid-dev libssl-dev libgnutls28-dev pkg-config git ca-certificates make`.
 
 Current artifact (built with modern VirtIO transport only, an explicit
-`CONFIG_BOOTCOMMAND` that loads EFI Shell from FAT, and explicit console
-assignment to `serial,vidconsole`):
+`CONFIG_BOOTCOMMAND` that loads EFI Shell from FAT, explicit console
+assignment to `serial,vidconsole`, and `U_BOOT_REPRODUCIBLE=1` with
+`SOURCE_DATE_EPOCH=1797714433`):
 
 - source commit: `f919c3a889f0ec7d63a48b5d0ed064386b0980bd` (`v2024.10`),
 - size: `2097152` bytes,
@@ -137,6 +144,11 @@ assignment to `serial,vidconsole`):
   exhausted` in SPL) and `CONFIG_VIRTIO_PCI_LEGACY=n` with
   `CONFIG_VIRTIO_PCI=y` still set.
 
+`npm run firmware` sets that boot command, `U_BOOT_REPRODUCIBLE=1` and
+`U_BOOT_SOURCE_DATE_EPOCH=1797714433` for the stock ROM so the rebuilt bytes
+match the pinned SHA256 above (the timestamp string embedded in the image).
+Override `U_BOOT_SOURCE_DATE_EPOCH` for a custom build.
+
 Note: `scripts/config --set-str` passes its value through `sed`, where `&` means
 the whole match. The script escapes `&` and `\` before writing, so `&&` in the
 boot command is preserved literally.
@@ -146,14 +158,17 @@ boot command is preserved literally.
 `scripts/build-efi-shell-image.sh` creates a reproducible GPT/FAT16 image:
 
 - downloads `shellx64.efi` from the `26H2` release of the
-  [pbatard/UEFI-Shell](https://github.com/pbatard/UEFI-Shell) project and
-  verifies SHA256
+  [pbatard/UEFI-Shell](https://github.com/pbatard/UEFI-Shell) project,
+- verifies SHA256
   `4922d9885ac92d8ab58e5da4eb8ad6cbfbe651ea9cdc03a1ba67355e5ede83b1`,
+  and stages the verified file as `vendor/qemu_wasm/firmware/shellx64.efi`
+  for the QFW generator,
 - creates a 32 MiB GPT with one `EF00` partition (EFI System Partition),
+  written deterministically in Python (no host `sgdisk` dependency),
 - places `EFI/BOOT/BOOTX64.EFI` on it,
 - writes `vendor/qemu_wasm/firmware/efi-shell-disk.img` and the metadata file
   `efi-shell-disk.meta.json` (SHA256 of the whole image; current image:
-  `a5c926770ba5341005e813c59200b74781d61a59102bb0520756792b1f991d51`).
+  `b12074f3c3ada2efa1ae746a44543e9144d0e5154284c8c7626b63029efb582c`).
 
 `efi-superfloppy.img` is also used for `bootefi` tests — a non-partitioned
 16 MiB FAT16 volume with the same EFI Shell file (U-Boot `virtio 0:0` reads it

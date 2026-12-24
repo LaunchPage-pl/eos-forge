@@ -95,6 +95,7 @@ fi
 
 echo "== systems, docs and hosting config =="
 cp systems/*.json "$DIST/systems/"
+cp systems/LICENSE "$DIST/systems/LICENSE"
 if [[ "$HAVE_QEMU" == "0" ]]; then
 	python3 - "$DIST/systems/linux.json" <<'PY'
 import json, pathlib, sys

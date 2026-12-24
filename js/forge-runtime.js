@@ -228,6 +228,13 @@ function createForge(entryUrl) {
 		stringField(errors, raw.name, 'name', { required: true, max: 63 });
 		if (raw.description !== undefined) stringField(errors, raw.description, 'description', { max: 2048, allowEmpty: true });
 		if (raw.notes !== undefined) stringField(errors, raw.notes, 'notes', { max: 4096, allowEmpty: true });
+		for (const key of ['author', 'license']) {
+			if (raw[key] === undefined) continue;
+			stringField(errors, raw[key], key, { max: 256 });
+			if (typeof raw[key] === 'string' && raw[key].length > 0 && !raw[key].trim()) {
+				errors.push(`'${key}' must not be blank`);
+			}
+		}
 		if (raw.engine !== 'qemu-wasm') errors.push(`'engine' must be 'qemu-wasm' (available engines: qemu-wasm)`);
 		if (!isPowerOfTwo(raw.memory) || raw.memory < 16 * 1024 * 1024 || raw.memory > 1024 * 1024 * 1024) {
 			errors.push("'memory' must be a power of two in 16 MiB..1 GiB");
@@ -336,7 +343,7 @@ function createForge(entryUrl) {
 		}
 
 		const allowed = [
-			'schema', 'name', 'description', 'notes', 'engine', 'memory', 'template',
+			'schema', 'name', 'description', 'notes', 'author', 'license', 'engine', 'memory', 'template',
 			'bootOrder', 'firmware', 'uefi', 'cmdline', 'kernel', 'initrd', 'media', 'display',
 		];
 		const extraKeys = Object.keys(raw).filter((key) => !allowed.includes(key));
@@ -373,6 +380,8 @@ function createForge(entryUrl) {
 				name: raw.name,
 				description: raw.description || '',
 				notes: raw.notes || '',
+				...(raw.author !== undefined ? { author: raw.author } : {}),
+				...(raw.license !== undefined ? { license: raw.license } : {}),
 				engine: raw.engine,
 				memory: raw.memory,
 				template: Boolean(raw.template),

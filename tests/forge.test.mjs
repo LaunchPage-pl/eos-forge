@@ -174,6 +174,155 @@ test('public /systems files are forge-manifest/v1, pass vNext validation and man
 	}
 });
 
+test('public systems declare author and license metadata accepted by both schemas and validators', async () => {
+	const vnext = await getForgeVNext();
+	const manifestSchema = await readManifestSchema();
+	const legacySchema = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', 'schema.json'), 'utf8'));
+	const distManifestSchema = JSON.parse(await fs.readFile(path.join(DIST, 'systems', 'manifest.schema.json'), 'utf8'));
+	const distLegacySchema = JSON.parse(await fs.readFile(path.join(DIST, 'systems', 'schema.json'), 'utf8'));
+	assert.deepEqual(distManifestSchema, manifestSchema, 'dist manifest schema must match source');
+	assert.deepEqual(distLegacySchema, legacySchema, 'dist legacy schema must match source');
+
+	const expectedMetadata = { type: 'string', minLength: 1, maxLength: 256 };
+	for (const [label, schema] of [['systems/manifest.schema.json', manifestSchema], ['systems/schema.json', legacySchema]]) {
+		for (const key of ['author', 'license']) {
+			assert.deepEqual(schema.properties[key], expectedMetadata, `${label}: properties.${key}`);
+			assert.equal(schema.required.includes(key), false, `${label}: ${key} must stay optional`);
+		}
+	}
+
+	const names = await listManifests(path.join(ROOT, 'systems'));
+	const requiredPublic = [
+		'efi-shell-canvas-vga.json', 'efi-shell-canvas-vga.vnext.json',
+		'efi-shell-uboot-qfw-probe.json', 'efi-shell-uboot.json', 'efi-shell.json',
+		'freebsd.json', 'linux.json', 'windows.json',
+	];
+	for (const name of requiredPublic) {
+		assert.ok(names.includes(name), `expected public manifest ${name}, found ${names.join(', ')}`);
+	}
+	assert.ok(names.length >= requiredPublic.length, `expected all public manifests, found ${names.join(', ')}`);
+	assert.deepEqual(await listManifests(path.join(DIST, 'systems')), names, 'dist/systems must mirror systems/*.json');
+	const base = new URL('https://forge.launchpage.pl/systems/');
+	for (const name of names) {
+		const sourceBytes = await fs.readFile(path.join(ROOT, 'systems', name));
+		const distBytes = await fs.readFile(path.join(DIST, 'systems', name));
+		assert.ok(sourceBytes.equals(distBytes), `dist/systems/${name} must match systems/${name}`);
+		const config = JSON.parse(sourceBytes.toString('utf8'));
+		for (const key of ['author', 'license']) {
+			assert.equal(typeof config[key], 'string', `${name}: ${key} must be a string`);
+			assert.ok(config[key].trim().length > 0, `${name}: ${key} must not be empty`);
+			assert.ok(config[key].length <= 256, `${name}: ${key} must be at most 256 characters`);
+		}
+		assert.equal(config.author, 'Szymon Izdebski', name);
+		assert.equal(config.license, 'BSD-3-Clause', name);
+
+		const manifestSchemaResult = validateJsonSchema(manifestSchema, config);
+		assert.equal(manifestSchemaResult.valid, true, `${name}: manifest.schema.json: ${manifestSchemaResult.errors.join('; ')}`);
+		const validated = vnext.validateManifest(config, { base });
+		assert.equal(validated.valid, true, `${name}: ${validated.errors.join('; ')}`);
+		assert.equal(validated.value.author, config.author, name);
+		assert.equal(validated.value.license, config.license, name);
+
+		// The same metadata values are accepted by the legacy forge-system/v1
+		// schema and validator; those stay optional for minimal configs.
+		const legacyEquivalent = {
+			schema: 'forge-system/v1', name: config.name, engine: 'qemu-wasm', memory: config.memory,
+			kernel: './bzImage', author: config.author, license: config.license,
+		};
+		const legacySchemaResult = validateJsonSchema(legacySchema, legacyEquivalent);
+		assert.equal(legacySchemaResult.valid, true, `${name}: schema.json: ${legacySchemaResult.errors.join('; ')}`);
+		const legacyResult = Forge.validateSystem(legacyEquivalent, { base });
+		assert.equal(legacyResult.valid, true, `${name}: ${legacyResult.errors.join('; ')}`);
+		assert.equal(legacyResult.value.author, config.author, name);
+		assert.equal(legacyResult.value.license, config.license, name);
+	}
+});
+
+test('systems ships the BSD-3-Clause license text alongside the manifests', async () => {
+	const source = await fs.readFile(path.join(ROOT, 'systems', 'LICENSE'));
+	const dist = await fs.readFile(path.join(DIST, 'systems', 'LICENSE'));
+	assert.ok(source.equals(dist), 'dist/systems/LICENSE must match systems/LICENSE');
+	const license = source.toString('utf8');
+	assert.match(license, /^BSD 3-Clause License\r?\n/);
+	assert.match(license, /Copyright \(c\) 2026, Szymon Izdebski\r?\nAll rights reserved\./);
+	assert.match(license, /Redistribution and use in source and binary forms, with or without\r?\nmodification, are permitted/);
+	assert.match(license, /1\. Redistributions of source code must retain the above copyright notice/);
+	assert.match(license, /2\. Redistributions in binary form must reproduce the above copyright notice/);
+	assert.match(license, /3\. Neither the name of the copyright holder nor the names of its\r?\n   contributors may be used to endorse or promote products/);
+	assert.match(license, /THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"/);
+	assert.match(license, /IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE/);
+});
+
+test('author and license schemas and validators accept non-empty strings and reject empty or non-string values', async () => {
+	const vnext = await getForgeVNext();
+	const manifestSchema = await readManifestSchema();
+	const legacySchema = JSON.parse(await fs.readFile(path.join(ROOT, 'systems', 'schema.json'), 'utf8'));
+	const base = new URL('https://forge.launchpage.pl/systems/');
+	const validManifest = {
+		schema: 'forge-manifest/v1', name: 'metadata-test', memory: 134217728,
+		firmware: 'bios', kernel: './bzImage',
+		author: 'Example Author', license: 'Example-License',
+	};
+	const legacyBase = {
+		schema: 'forge-system/v1', name: 'metadata-test', engine: 'qemu-wasm',
+		memory: 134217728, kernel: './bzImage',
+	};
+
+	// Metadata is optional and any non-empty string up to 256 characters is accepted.
+	const { author: _author, license: _license, ...manifestWithoutMetadata } = validManifest;
+	assert.equal(validateJsonSchema(manifestSchema, manifestWithoutMetadata).valid, true);
+	assert.equal(vnext.validateManifest(manifestWithoutMetadata, { base }).valid, true);
+	assert.equal(validateJsonSchema(legacySchema, legacyBase).valid, true);
+	assert.equal(Forge.validateSystem(legacyBase, { base }).valid, true);
+
+	assert.equal(validateJsonSchema(manifestSchema, validManifest).valid, true);
+	const validResult = vnext.validateManifest(validManifest, { base });
+	assert.equal(validResult.valid, true, validResult.errors.join('; '));
+	assert.equal(validResult.value.author, 'Example Author');
+	assert.equal(validResult.value.license, 'Example-License');
+	const validLegacy = Forge.validateSystem({ ...legacyBase, ...validManifest, schema: 'forge-system/v1', engine: 'qemu-wasm' }, { base });
+	assert.equal(validLegacy.valid, true, validLegacy.errors.join('; '));
+	assert.equal(validLegacy.value.author, 'Example Author');
+	assert.equal(validLegacy.value.license, 'Example-License');
+	for (const key of ['author', 'license']) {
+		const maxManifest = { ...validManifest, [key]: 'x'.repeat(256) };
+		assert.equal(validateJsonSchema(manifestSchema, maxManifest).valid, true, `${key}: schema 256 chars`);
+		assert.equal(vnext.validateManifest(maxManifest, { base }).valid, true, `${key}: validator 256 chars`);
+		const maxLegacy = { ...legacyBase, [key]: 'x'.repeat(256) };
+		assert.equal(validateJsonSchema(legacySchema, maxLegacy).valid, true, `${key}: legacy schema 256 chars`);
+		assert.equal(Forge.validateSystem(maxLegacy, { base }).valid, true, `${key}: legacy validator 256 chars`);
+	}
+
+	const schemaInvalidValues = [
+		['empty string', ''], ['number', 123], ['null', null], ['boolean', true],
+		['array', ['Example']], ['object', { value: 'Example' }], ['overlong string', 'x'.repeat(257)],
+	];
+	for (const key of ['author', 'license']) {
+		for (const [label, bad] of schemaInvalidValues) {
+			const badManifest = { ...validManifest, [key]: bad };
+			const schemaResult = validateJsonSchema(manifestSchema, badManifest);
+			assert.equal(schemaResult.valid, false, `manifest schema must reject ${key} ${label}`);
+			const vnextResult = vnext.validateManifest(badManifest, { base });
+			assert.equal(vnextResult.valid, false, `vnext must reject ${key} ${label}`);
+			assert.ok(vnextResult.errors.some((error) => error.includes(key)), `vnext ${key} ${label}: ${vnextResult.errors.join('; ')}`);
+
+			const badLegacy = { ...legacyBase, [key]: bad };
+			assert.equal(validateJsonSchema(legacySchema, badLegacy).valid, false, `legacy schema must reject ${key} ${label}`);
+			const legacyResult = Forge.validateSystem(badLegacy, { base });
+			assert.equal(legacyResult.valid, false, `legacy validator must reject ${key} ${label}`);
+			assert.ok(legacyResult.errors.some((error) => error.includes(key)), `legacy ${key} ${label}: ${legacyResult.errors.join('; ')}`);
+		}
+		// Validators also reject whitespace-only metadata as empty.
+		const blankManifest = { ...validManifest, [key]: '   ' };
+		const blankVnext = vnext.validateManifest(blankManifest, { base });
+		assert.equal(blankVnext.valid, false, `vnext must reject blank ${key}`);
+		assert.ok(blankVnext.errors.some((error) => error.includes(key)), blankVnext.errors.join('; '));
+		const blankLegacy = Forge.validateSystem({ ...legacyBase, [key]: '   ' }, { base });
+		assert.equal(blankLegacy.valid, false, `legacy validator must reject blank ${key}`);
+		assert.ok(blankLegacy.errors.some((error) => error.includes(key)), blankLegacy.errors.join('; '));
+	}
+});
+
 test('unbootable *-template manifests validate only through the explicit template exemption and cannot be started', async () => {
 	const vnext = await getForgeVNext();
 	const schema = await readManifestSchema();
@@ -347,6 +496,10 @@ test('static distribution has required public URLs', async () => {
 test('static distribution has required QEMU WASM and firmware URLs when staged', async (t) => {
 	if (!(await pathExists(path.join(DIST, 'machine/qemu.wasm')))) {
 		t.skip('QEMU WASM assets are absent (vendor/qemu_wasm is gitignored; stage them with npm run qemu-assets and rebuild dist)');
+		return;
+	}
+	if (!(await pathExists(path.join(DIST, 'machine/firmware/u-boot-x86_64-qfwprobe.rom')))) {
+		t.skip('U-Boot QFW firmware assets are absent (stage them with npm run firmware and rebuild dist)');
 		return;
 	}
 	for (const file of [
@@ -739,6 +892,32 @@ test('dist ships no OVMF pflash firmware assets', async () => {
 	if (!(await pathExists(firmwareDir))) return;
 	const entries = await fs.readdir(firmwareDir);
 	assert.equal(entries.some((name) => /^OVMF/i.test(name)), false, `OVMF assets must not ship in dist: ${entries.join(', ')}`);
+});
+
+test('.gitattributes pins LF endings and the firmware build chain stages all artifacts', async () => {
+	const attrs = await fs.readFile(path.join(ROOT, '.gitattributes'), 'utf8');
+	assert.match(attrs, /^\* text=auto eol=lf$/m);
+	assert.match(attrs, /^\*\.sh text eol=lf$/m);
+	const scriptsDir = path.join(ROOT, 'scripts');
+	const shellScripts = (await fs.readdir(scriptsDir)).filter((entry) => entry.endsWith('.sh')).sort();
+	assert.ok(shellScripts.includes('build-firmware.sh'));
+	for (const name of shellScripts) {
+		const bytes = await fs.readFile(path.join(scriptsDir, name));
+		assert.equal(bytes.includes(0x0d), false, `scripts/${name} must use LF line endings`);
+	}
+
+	const pkg = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8'));
+	assert.equal(pkg.scripts.firmware, 'bash scripts/build-firmware.sh');
+	const chain = await fs.readFile(path.join(ROOT, 'scripts', 'build-firmware.sh'), 'utf8');
+	const order = ['build-u-boot-firmware.sh', 'build-efi-shell-image.sh', 'build-uboot-qfw-firmware.sh']
+		.map((name) => chain.indexOf(`bash scripts/${name}`));
+	assert.ok(order.every((index) => index >= 0), 'firmware chain must call every prerequisite script');
+	assert.deepEqual(order, [...order].sort((a, b) => a - b), 'firmware scripts must run in dependency order');
+	const shellScript = await fs.readFile(path.join(ROOT, 'scripts', 'build-efi-shell-image.sh'), 'utf8');
+	assert.match(shellScript, /cp "\$TMP\/\$SHELL_FILE" "\$OUT_SHELL"/);
+	assert.match(shellScript, /efi-superfloppy\.img/);
+	const syntax = spawnSync('bash', ['-n'], { input: chain, encoding: 'utf8' });
+	assert.equal(syntax.status, 0, syntax.stderr);
 });
 
 test('U-Boot firmware build script pins sources and records provenance', async () => {

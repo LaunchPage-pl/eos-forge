@@ -11,6 +11,8 @@
     "name": { "type": "string", "minLength": 1, "maxLength": 63 },
     "description": { "type": "string", "maxLength": 2048 },
     "notes": { "type": "string", "maxLength": 4096 },
+    "author": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "license": { "type": "string", "minLength": 1, "maxLength": 256 },
     "engine": { "const": "qemu-wasm" },
     "memory": { "type": "integer", "minimum": 16777216, "maximum": 1073741824 },
     "template": { "type": "boolean" },

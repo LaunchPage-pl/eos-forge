@@ -1,0 +1,21 @@
+{
+  "schema": "forge-manifest/v1",
+  "name": "linux-uefi-reference",
+  "description": "Experimental UEFI boot of the reference Linux guest: Das U-Boot loads the existing bzImage from QEMU fw_cfg and starts it with native x86 zboot; BusyBox rootfs stays on a virtio disk and the shell runs on the serial console.",
+  "memory": 134217728,
+  "bootOrder": "auto",
+  "firmware": "uefi",
+  "uefi": {
+    "backend": "u-boot",
+    "rom": "../machine/firmware/u-boot-x86_64-qfwlinux.rom"
+  },
+  "kernel": "../machine/guest/bzImage",
+  "cmdline": "earlyprintk=ttyS0,115200n8 console=tty0 console=ttyS0,115200n8 root=/dev/vda rootwait ro loglevel=7 noapic nolapic acpi=off notsc clocksource=jiffies lpj=1000000",
+  "media": [
+    { "type": "hda", "url": "../machine/guest/rootfs.bin" }
+  ],
+  "display": { "width": 720, "height": 400, "depth": 32 },
+  "notes": "Experimental UEFI path (variant B): firmware u-boot ROM from scripts/build-uboot-qfw-linux-firmware.sh with BOOTCOMMAND qfw load + zboot, booting the unchanged machine/guest/bzImage (no CONFIG_EFI_STUB) and the same rootfs.bin as systems/linux.json. console=ttyS0 is last so BusyBox init opens /dev/console on the serial port: under U-Boot's VLFB screen_info the reference kernel has no fbcon/DRM and vgacon falls back to a dummy console, so tty0/VGA output is a separate video follow-up, not claimed here. The BIOS manifest systems/linux.json is untouched.",
+  "author": "Szymon Izdebski",
+  "license": "BSD-3-Clause"
+}

@@ -106,7 +106,7 @@ building QEMU WASM artifacts). Emscripten is sourced from
 ```bash
 npm install          # not required: there are no npm runtime dependencies
 npm run qemu-assets  # builds QEMU WASM artifacts (requires Docker + network)
-npm run qfw-firmware # U-Boot QFW ROMs + EFI Shell payload
+npm run firmware     # U-Boot ROMs + EFI Shell + FAT images + QFW payload
 npm run build        # builds build/eos-forge.wasm and build/eos-forge.cjs
 npm run build:dist   # reproducible static site in dist/
 npm test             # C3 build + host, SDK and Inspector tests (63/63 reported)
