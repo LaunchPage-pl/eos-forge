@@ -340,9 +340,18 @@ stateDiagram-v2
 - `vm.fs.read(path)` and `vm.fs.readText(path)` read files injected into the
   Emscripten filesystem (kernel, initrd, rootfs, BIOS); the backend does not use
   virtfs/9p. The public SDK exposes this as `vm.fs.readStagedAsset()`.
-- `vm.fs.readdir()` and `vm.fs.getFile()` in the public SDK exist but always
-  reject with `ForgeUnsupportedError`: QEMU WASM has no general bridge to the
-  guest filesystem. Results are not simulated.
+- `vm.fs.ping()`, `vm.fs.readdir(path)` and `vm.fs.getFile(path)` provide an
+  opt-in guest filesystem bridge over the existing ttyS0 serial channel (no 9p).
+  Before a successful PING/PONG handshake with the in-guest driver, `readdir()`
+  and `getFile()` reject with `ForgeUnsupportedError`:
+  `Guest Driver not found. Install here: /driver/linux-x64.sh`. After PING,
+  `vm.fs.capabilities` switches to `guestFilesystem/readdir/getFile: true` and an
+  `fs.capabilities` event is emitted. This is separate from staged `/pack/...`
+  assets; results are real responses from the static C agent
+  (`scripts/guest-fs-agent.c`, built into the guest rootfs as
+  `/usr/sbin/eos-fs-agent`), not simulated. The installer is published at
+  `/driver/linux-x64.sh` (SHA256
+  `5ae014324683ba94510cbbb9fecbb89a33e26a6a40fcb580fa5abc1c6dc53cf5`).
 - `config.filesystem` is accepted by the C3 validator (`basefs` + `baseurl` or
   `proxy_url`), but the QEMU backend does not implement 9p and loads media from
   resolved URLs.

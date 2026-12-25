@@ -145,15 +145,23 @@ vm.display.capabilities;      // { framebuffer:true, serialConsole:true,
 </section>
 
 <section id="filesystem">
-	<h2>8. Filesystem API (limited)</h2>
-	<pre><code>vm.fs.capabilities;              // guestFilesystem:false
-await vm.fs.getFile("/etc/passwd");   // rejects ForgeUnsupportedError
-await vm.fs.readdir("/etc");          // rejects ForgeUnsupportedError
+	<h2>8. Filesystem API (staged assets + guest FS bridge)</h2>
+	<pre><code>// Before guest driver handshake (default):
+vm.fs.capabilities;
+// { guestFilesystem:false, readdir:false, getFile:false, stagedRuntimeAssets:true }
+
+// Guest filesystem (opt-in, ttyS0 serial bridge, no 9p):
+await vm.fs.ping();                          // resolves on matching PONG
+const dir = await vm.fs.readdir("/etc");     // { entries:[{name,type,size}, ...], path:"/etc" }
+const file = await vm.fs.getFile("/etc/os-release");
+// { data:Uint8Array, size:number, truncated:boolean, path:"/etc/os-release" }
 
 // Runtime-staged assets only (kernel, initrd, firmware, media):
 const bytes = await vm.fs.readStagedAsset("/pack/bzImage");</code></pre>
-	<p>QEMU WebAssembly does not provide a generic guest filesystem bridge. <code>readdir()</code> and <code>getFile()</code> are therefore exposed but always reject with <code>ForgeUnsupportedError</code> — they are not simulated. <code>readStagedAsset()</code> reads files that Forge injected into the Emscripten virtual filesystem before boot; it does not read files from inside the running guest.</p>
-	<div class="note warn">The older EOS Forge documents mention a 9p/<code>basefs</code> guest bridge. That configuration is accepted by the C3 validator but is not implemented in the QEMU adapter. Forge does not claim it works.</div>
+	<p><code>readStagedAsset()</code> reads files that Forge injected into the Emscripten virtual filesystem before boot (<code>/pack/...</code>); it does not read files from inside the running guest.</p>
+	<p><code>readdir()</code>/<code>getFile()</code> access the running guest filesystem through an opt-in request/response driver over the existing ttyS0 serial channel (no 9p, no QEMU rebuild, no auto-write to COM1). Before a successful PING handshake they reject with <code>ForgeUnsupportedError</code> and the exact message <code>Guest Driver not found. Install here: /driver/linux-x64.sh</code>. After PING, <code>vm.fs.capabilities</code> switches to <code>guestFilesystem/readdir/getFile:true</code> and the SDK emits <code>fs.capabilities</code>; PING can be repeated after a late driver install without reloading the VM.</p>
+	<p>The in-guest agent is a static C binary (<code>scripts/guest-fs-agent.c</code>, compiled in the <code>rootfs-dev</code> stage by <code>scripts/fetch-qemu-assets.sh</code>) installed at <code>/usr/sbin/eos-fs-agent</code> and started by <code>rcS</code> on <code>/dev/ttyS0</code> without <code>nohup</code>, stderr to <code>/tmp/eos-fs-agent.log</code>. A static binary is needed because the binary <code>FORG</code> frame header contains NUL bytes that BusyBox sh cannot hold. It answers only PING/LIST/READ frames, resolves paths with <code>openat</code>/<code>O_NOFOLLOW</code> relative to <code>/</code>, and never auto-types. Install/run the driver from <code>/driver/linux-x64.sh</code> (repo: <code>driver/linux-x64.sh</code>, checksum <code>driver/linux-x64.sh.sha256</code>, SHA256 <code>5ae014324683ba94510cbbb9fecbb89a33e26a6a40fcb580fa5abc1c6dc53cf5</code>). Limits: <code>/</code> is root and absolute paths are accepted; path must be non-empty, at most 4096 bytes, with no NUL/newline/<code>..</code>; one request in flight; max 500 directory entries; max 1 MiB frame payload and file read; host timeout 10 s for requests and 5 s for PING.</p>
+	<div class="note warn">The older 9p/<code>basefs</code> guest-bridge config is still accepted by the C3 validator but is not implemented in the QEMU adapter. The guest FS feature above is the serial-driver bridge, not 9p.</div>
 </section>
 
 <section id="custom">

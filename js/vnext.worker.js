@@ -531,12 +531,14 @@ self.onmessage = async (ev) => {
 				return ok({ accepted: true, delivered, ...(delivered === 0 ? { reason: 'listener-error' } : {}) });
 			}
 			case 'serial.send': {
-				const text = String(params?.text ?? '');
+				const raw = params?.text ?? '';
+				const binary = raw instanceof ArrayBuffer || ArrayBuffer.isView(raw);
+				const text = binary ? raw : String(raw);
 				if (vm) {
 					try { vm.sendText(text); }
 					catch (error) { postEvent('warning', `serial.send failed: ${error.message}`); }
 				}
-				return ok({ accepted: true, bytes: text.length, delivered: !!vm });
+				return ok({ accepted: true, bytes: binary ? raw.byteLength : text.length, delivered: !!vm });
 			}
 			case 'event.burst': {
 				// Q7 non-blocking test helper: flood the event channel without

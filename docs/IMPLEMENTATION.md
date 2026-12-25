@@ -92,10 +92,34 @@ GPLv2 distribution obligations and the GPLv2/GPLv3 compatibility conflict.
   virtual filesystem). The public SDK exposes them as
   `vm.fs.readStagedAsset()`.
 - The C3 validator still accepts `filesystem.basefs`/`baseurl` and `proxy_url`,
-  but **no 9p/virtfs bridge is implemented** by the QEMU adapter. The public
-  SDK's `vm.fs.readdir()` and `vm.fs.getFile()` are therefore real API methods
-  that always reject with `ForgeUnsupportedError`; they never return faked
-  guest files.
+  but **no 9p/virtfs bridge is implemented** by the QEMU adapter.
+- Guest filesystem access is implemented as an opt-in serial bridge over ttyS0
+  (vNext worker/main thread): the in-guest agent is a **static C binary**
+  (`scripts/guest-fs-agent.c`), compiled with `gcc -static -O2` in the
+  `rootfs-dev` stage of the guest Dockerfile by `scripts/fetch-qemu-assets.sh`
+  and baked into the rootfs at `/usr/sbin/eos-fs-agent`. `rcS` auto-starts it on
+  `/dev/ttyS0` without `nohup`, with stderr to `/tmp/eos-fs-agent.log`. A static
+  binary is required because the binary `FORG` frame header contains NUL bytes
+  that BusyBox sh cannot hold in shell variables. The agent sets raw 115200
+  serial mode, uses `openat`/`O_NOFOLLOW` relative to `/` against symlink escape,
+  and answers PING/LIST/READ frames only on request; it never auto-types. The
+  host sends FORG frames as raw `Uint8Array` via `serial.send` and the worker
+  passes binary views straight to `vm.sendText` (UTF-8 string encoding would
+  expand high CRC bytes and corrupt the frame).
+- Before PING, `vm.fs.readdir()` / `vm.fs.getFile()` reject with
+  `ForgeUnsupportedError` and the exact message
+  `Guest Driver not found. Install here: /driver/linux-x64.sh`. `vm.fs.ping()`
+  resolves on a matching `pong` frame (repeatable after a late install);
+  capabilities flip to `guestFilesystem/readdir/getFile: true` and
+  `fs.capabilities` is emitted. Responses are real guest data (not simulated).
+  Limits: 500 dir entries, 1 MiB read and 1 MiB frame payload, 4096-byte path,
+  10 s request / 5 s PING timeout, one request in flight.
+- Installer: `/driver/linux-x64.sh` (checksum `driver/linux-x64.sh.sha256`,
+  SHA256 `5ae014324683ba94510cbbb9fecbb89a33e26a6a40fcb580fa5abc1c6dc53cf5`).
+  Guest image revision `linux-guest-fs-v8`; `dist/machine/guest/rootfs.bin`
+  SHA256 `7b087270074456335c4c3d127a2a9fbe6e0605cd2097e7cda2cb8a47df8a5e2d`.
+  Live QA confirmation of this C-agent image is pending; host-side parser and
+  API checks are covered by `tests/forge.test.mjs`.
 
 ## Build and test
 
@@ -184,8 +208,13 @@ side so the browser can reach it. See [GETTING_STARTED.md](GETTING_STARTED.md).
   (`-nographic`); the public SDK mounts a real SDL2 framebuffer on `<canvas>`,
   but keyboard delivery into the guest PS/2 path is **not yet verified**
   end-to-end (see [INSPECTOR.md](INSPECTOR.md)).
-- There is no generic guest filesystem access and no 9p bridge. `readdir()` and
-  `getFile()` always reject with `ForgeUnsupportedError`.
+- There is no 9p/virtfs bridge. Guest filesystem access exists only via the
+  opt-in ttyS0 static C agent (`/usr/sbin/eos-fs-agent`, installed by
+  `/driver/linux-x64.sh`): before PING handshake `readdir()`/`getFile()` reject
+  with `ForgeUnsupportedError`
+  (`Guest Driver not found. Install here: /driver/linux-x64.sh`); after PING
+  they return real guest-agent data. `readStagedAsset()` reads only staged
+  `/pack/...` runtime files.
 - Das U-Boot UEFI boot is the only UEFI path for EFI Shell (`uefi.rom`); OVMF
   pflash was removed. The QFW serial path has a confirmed `Shell>` prompt
   and `ver` command; the FAT-disk prompt and canvas keyboard remain unverified;

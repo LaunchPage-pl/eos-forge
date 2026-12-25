@@ -15,7 +15,7 @@ const SDK_BASE = (() => {
 	catch { return globalThis.location?.href || 'http://localhost/'; }
 })();
 const EVENT_NAMES = Object.freeze([
-	'ready', 'warning', 'error', 'state', 'boot', 'display', 'input', 'backend', 'serial', '*'
+	'ready', 'warning', 'error', 'state', 'boot', 'display', 'input', 'backend', 'serial', 'fs.capabilities', '*'
 ]);
 const STATE_NAMES = Object.freeze(['new', 'ready', 'running', 'paused', 'stopped', 'error']);
 
@@ -391,16 +391,48 @@ class ForgeVM {
 		this._eventDrainScheduled = false;
 		this._eventSeq = 0;
 		this._eventDropped = 0;
+		// Guest filesystem bridge over the serial console (ttyS0).
+		// Capabilities start false; they switch to true only after a
+		// successful PING handshake with the guest driver.
+		this._fsCapabilities = Object.freeze({ guestFilesystem: false, readdir: false, getFile: false, stagedRuntimeAssets: true });
+		this._fsPending = new Map();
+		this._fsSeq = 0;
+		this._fsBuffer = '';
+		this._fsPingResolved = false;
 		this.display = Object.freeze({
 			capabilities: Object.freeze({ framebuffer: true, serialConsole: true, keyboard: true, mouse: true, gop: false }),
 			mount: (element) => this._mountDisplay(element),
 			unmount: () => this._unmountDisplay(),
 		});
-		this.fs = Object.freeze({
-			capabilities: Object.freeze({ guestFilesystem: false, readdir: false, getFile: false, stagedRuntimeAssets: true }),
-			readdir: async () => { throw new ForgeUnsupportedError('vm.fs.readdir', 'guest filesystem is not exposed'); },
-			getFile: async () => { throw new ForgeUnsupportedError('vm.fs.getFile', 'guest filesystem is not exposed'); },
-			readStagedAsset: async () => { throw new ForgeUnsupportedError('vm.fs.readStagedAsset', 'staged asset read requires an active backend runtime'); },
+		this.fs = Object.defineProperties({}, {
+			capabilities: {
+				enumerable: true,
+				get: () => this._fsCapabilities,
+			},
+			readdir: {
+				enumerable: true,
+				value: async (path) => this._fsRequest('list', path),
+			},
+			getFile: {
+				enumerable: true,
+				value: async (path) => this._fsRequest('read', path),
+			},
+			ping: {
+				enumerable: true,
+				value: async () => {
+					await this._sendFsPing();
+				},
+			},
+			readStagedAsset: {
+				enumerable: true,
+				value: async (path) => {
+					this._assertPath(path, 'vm.fs.readStagedAsset');
+					if (typeof this._raw.fs?.read !== 'function') {
+						throw new ForgeUnsupportedError('vm.fs.readStagedAsset', 'no staged asset is available');
+					}
+					return this._raw.fs.read(path);
+				},
+			},
 		});
 		this.serial = Object.freeze({
 			capabilities: Object.freeze({ text: true, route: 'serial-pty' }),
@@ -564,6 +596,11 @@ class ForgeVM {
 			const name = data.name || 'backend';
 			const msg = data.message ?? data.msg ?? '';
 			const code = data.code ?? 0;
+			// Guest filesystem bridge: intercept serial output from the guest
+			// and parse request-response frames (PING/PONG/LIST/READ).
+			if (name === 'serial') {
+				this._feedFsSerial(msg);
+			}
 			if (name === 'state') this._state = this._mapState(msg);
 			this._enqueueEvent({ name, msg, code, seq: data.seq ?? ++this._eventSeq });
 			return;
@@ -633,6 +670,217 @@ class ForgeVM {
 		});
 	}
 
+	// --- Guest filesystem bridge over ttyS0 serial ---------------------------
+	// Frame format (big-endian):
+	//   [MAGIC:4 "FORG"] [VERSION:2] [SEQ:4] [LENGTH:4] [CRC32:4] [PAYLOAD:LENGTH]
+	// Payload is JSON. Parser tolerates arbitrary garbage between frames.
+
+	_crc32(data) {
+		let crc = 0xffffffff;
+		for (let i = 0; i < data.length; i++) {
+			crc ^= data[i];
+			for (let b = 0; b < 8; b++) {
+				crc = (crc & 1) ? ((crc >>> 1) ^ 0xedb88320) : (crc >>> 1);
+			}
+		}
+		return (crc ^ 0xffffffff) >>> 0;
+	}
+
+	_buildFrame(payloadBytes, seq) {
+		const magic = [0x46, 0x4f, 0x52, 0x47]; // "FORG"
+		const version = 1;
+		const len = payloadBytes.length;
+		const hdr = [
+			...magic,
+			(version >> 8) & 0xff, version & 0xff,
+			(seq >>> 24) & 0xff, (seq >>> 16) & 0xff, (seq >>> 8) & 0xff, seq & 0xff,
+			(len >>> 24) & 0xff, (len >>> 16) & 0xff, (len >>> 8) & 0xff, len & 0xff,
+		];
+		const crcData = [...hdr, ...payloadBytes];
+		const crc = this._crc32(crcData);
+		return [
+			...hdr,
+			(crc >>> 24) & 0xff, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff,
+			...payloadBytes,
+		];
+	}
+
+	_sendFsFrame(type, seq, path) {
+		const payload = JSON.stringify({ type, seq, path });
+		const bytes = [];
+		for (let i = 0; i < payload.length; i++) bytes.push(payload.charCodeAt(i) & 0xff);
+		const frame = this._buildFrame(bytes, seq);
+		// Send raw bytes: keyboard_send_text UTF-8-encodes strings, which would
+		// expand any frame byte >= 0x80 (typically the CRC) and break framing.
+		const frameBytes = Uint8Array.from(frame);
+		// Fire-and-forget: response arrives through serial events and resolves the pending promise.
+		this._rpc('serial.send', { text: frameBytes }).catch(() => {});
+	}
+
+	_validateFsPath(path, methodName) {
+		if (typeof path !== 'string' || path.length === 0) {
+			throw new ForgeConfigError(`vm.fs.${methodName}: invalid path`);
+		}
+		if (path.length > 4096) {
+			throw new ForgeConfigError(`vm.fs.${methodName}: path too long`);
+		}
+		if (path.includes('\0') || path.includes('\n') || path.includes('..')) {
+			throw new ForgeConfigError(`vm.fs.${methodName}: invalid path`);
+		}
+		// '/' is root; everything else is relative to the guest FS root.
+		// Absolute paths like '/etc' are allowed and normalized by the agent.
+		if (path !== '/' && path.startsWith('/')) {
+			// Strip leading '/' so the agent receives 'etc', 'etc/os-release', etc.
+			return path.slice(1);
+		}
+		return path;
+	}
+
+	async _fsRequest(type, path) {
+		const methodName = type === 'list' ? 'readdir' : 'getFile';
+		// Brak agenta: dokładny komunikat przed jakąkolwiek walidacją ścieżki,
+		// nawet dla '' lub readdir() bez argumentu.
+		if (!this._fsCapabilities.guestFilesystem) {
+			throw new ForgeUnsupportedError(
+				`vm.fs.${methodName}`,
+				'Guest Driver not found. Install here: /driver/linux-x64.sh',
+			);
+		}
+		// Okno jednego żądania: nie wysyłaj nowego, gdy poprzednie wciąż czeka.
+		for (const pending of this._fsPending.values()) {
+			if (pending.method === 'ping') continue;
+			throw new ForgeConfigError(`vm.fs.${methodName}: previous request in progress`);
+		}
+		const normalized = this._validateFsPath(path, methodName);
+		const seq = ++this._fsSeq;
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this._fsPending.delete(seq);
+				reject(new Error(`vm.fs.${methodName}: guest driver timeout`, { cause: 'FORGE_FS_TIMEOUT' }));
+			}, 10000);
+			this._fsPending.set(seq, { resolve, reject, timer, method: methodName, path: normalized });
+			this._sendFsFrame(type, seq, normalized);
+		});
+	}
+
+	_feedFsSerial(data) {
+		if (typeof data !== 'string' || data.length === 0) return;
+		this._fsBuffer += data;
+		// Ochrona przed nieograniczonym wzrostem bufora przy uszkodzonej długości ramki.
+		if (this._fsBuffer.length > 1048576) {
+			this._fsBuffer = this._fsBuffer.slice(-3);
+			return;
+		}
+		while (true) {
+			const magicIdx = this._fsBuffer.indexOf('FORG');
+			if (magicIdx === -1) {
+				if (this._fsBuffer.length > 3) this._fsBuffer = this._fsBuffer.slice(-3);
+				return;
+			}
+			this._fsBuffer = this._fsBuffer.slice(magicIdx);
+			if (this._fsBuffer.length < 18) return;
+			const seq = ((this._fsBuffer.charCodeAt(6) << 24) |
+				(this._fsBuffer.charCodeAt(7) << 16) |
+				(this._fsBuffer.charCodeAt(8) << 8) |
+				this._fsBuffer.charCodeAt(9)) >>> 0;
+			const length = ((this._fsBuffer.charCodeAt(10) << 24) |
+				(this._fsBuffer.charCodeAt(11) << 16) |
+				(this._fsBuffer.charCodeAt(12) << 8) |
+				this._fsBuffer.charCodeAt(13)) >>> 0;
+			const frameCrc = ((this._fsBuffer.charCodeAt(14) << 24) |
+				(this._fsBuffer.charCodeAt(15) << 16) |
+				(this._fsBuffer.charCodeAt(16) << 8) |
+				this._fsBuffer.charCodeAt(17)) >>> 0;
+			// Wersja ramki musi być 1; odrzucaj nieznane wersje i reskanuj.
+			const version = ((this._fsBuffer.charCodeAt(4) << 8) | this._fsBuffer.charCodeAt(5)) >>> 0;
+			if (version !== 1) {
+				this._fsBuffer = this._fsBuffer.slice(4);
+				continue;
+			}
+			// Ograniczenie długości ramki (max 1 MiB payload).
+			if (length > 1048576) {
+				this._fsBuffer = this._fsBuffer.slice(4);
+				continue;
+			}
+			if (this._fsBuffer.length < 18 + length) return;
+			// CRC over header bytes 0-13 + payload bytes 18..18+length.
+			const crcBytes = [];
+			for (let i = 0; i < 14; i++) crcBytes.push(this._fsBuffer.charCodeAt(i));
+			const payload = this._fsBuffer.slice(18, 18 + length);
+			for (let i = 0; i < payload.length; i++) crcBytes.push(payload.charCodeAt(i));
+			const calcCrc = this._crc32(crcBytes);
+			this._fsBuffer = this._fsBuffer.slice(18 + length);
+			if (calcCrc !== frameCrc) continue; // corrupt: drop and rescan
+			this._handleFsFrame(seq, payload);
+		}
+	}
+
+	_handleFsFrame(seq, payload) {
+		let msg;
+		try { msg = JSON.parse(payload); } catch (_e) { return; }
+		// PONG tylko w odpowiedzi na oczekujący PING (match seq). Niesolicytowany PONG ignorowany.
+		if (msg.type === 'pong' && msg.ok === true) {
+			const pending = this._fsPending.get(seq);
+			if (pending && pending.method === 'ping') {
+				this._fsPending.delete(seq);
+				clearTimeout(pending.timer);
+				pending.resolve();
+				this._setFsCapabilities(true);
+			}
+			return;
+		}
+		const pending = this._fsPending.get(seq);
+		if (!pending) return;
+		this._fsPending.delete(seq);
+		clearTimeout(pending.timer);
+		const method = pending.method;
+		const pendingPath = pending.path;
+		if (msg.type === 'list_response' && method === 'readdir') {
+			if (msg.error) {
+				pending.reject(new Error(`vm.fs.readdir: ${msg.error}`, { cause: 'FORGE_FS_ERROR' }));
+			} else {
+				pending.resolve({ entries: msg.entries || [], path: msg.path || pendingPath });
+			}
+		} else if (msg.type === 'read_response' && method === 'getFile') {
+			if (msg.error) {
+				pending.reject(new Error(`vm.fs.getFile: ${msg.error}`, { cause: 'FORGE_FS_ERROR' }));
+			} else {
+				let data;
+				try {
+					data = Uint8Array.from(atob(msg.data || ''), (c) => c.charCodeAt(0));
+				} catch (_e) {
+					data = new Uint8Array(0);
+				}
+				pending.resolve({ data, size: msg.size || data.length, truncated: !!msg.truncated, path: msg.path || pendingPath });
+			}
+		} else {
+			pending.reject(new Error(`vm.fs.${method}: unexpected frame type "${msg.type}"`, { cause: 'FORGE_FS_PROTOCOL' }));
+		}
+	}
+
+	_setFsCapabilities(enabled) {
+		if (enabled === this._fsCapabilities.guestFilesystem) return;
+		this._fsCapabilities = Object.freeze({
+			guestFilesystem: enabled,
+			readdir: enabled,
+			getFile: enabled,
+			stagedRuntimeAssets: true,
+		});
+		this.emit('fs.capabilities', { ...this._fsCapabilities });
+	}
+
+	_sendFsPing() {
+		const seq = ++this._fsSeq;
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this._fsPending.delete(seq);
+				reject(new Error('guest driver PING timeout', { cause: 'FORGE_FS_PING_TIMEOUT' }));
+			}, 5000);
+			this._fsPending.set(seq, { resolve, reject, timer, method: 'ping' });
+			this._sendFsFrame('ping', seq, '');
+		});
+	}
+
 	async start() {
 		if (this._destroyed) throw new ForgeConfigError('VM is destroyed');
 		if (this._started) return this;
@@ -663,6 +911,9 @@ class ForgeVM {
 			this._started = true;
 			this._state = 'running';
 			this.emit('state', 'running');
+			// Bootstrap guest filesystem capability via PING handshake over ttyS0.
+			// The guest driver answers with PONG; on receipt capabilities switch to true.
+			void this._sendFsPing().catch(() => {});
 		} catch (e) {
 			this._state = 'error';
 			this.emit('error', e.message || String(e));

@@ -120,6 +120,14 @@ echo "== example pages =="
 mkdir -p "$DIST/examples/forge"
 cp examples/forge/index.html examples/forge/README.md "$DIST/examples/forge/"
 
+mkdir -p "$DIST/examples/guest-fs"
+cp examples/guest-fs/index.html examples/guest-fs/README.md "$DIST/examples/guest-fs/"
+
+# Guest filesystem driver installer (real path /driver/linux-x64.sh).
+mkdir -p "$DIST/driver"
+cp driver/linux-x64.sh "$DIST/driver/linux-x64.sh"
+cp driver/linux-x64.sh.sha256 "$DIST/driver/linux-x64.sh.sha256"
+
 cp LICENSE "$DIST/LICENSE.txt"
 cp THIRD-PARTY.md "$DIST/THIRD-PARTY.md"
 

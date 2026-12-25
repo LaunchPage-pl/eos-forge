@@ -161,23 +161,46 @@ was removed and is rejected with a migration error. The QFW serial path
 a real `ver` command in the browser. The FAT-disk prompt and keyboard input
 from a mounted canvas to the guest PS/2 driver are **not yet verified**.
 
-### Reading files from JS (runtime only, not the guest filesystem)
+### Reading files from JS (staged assets vs guest filesystem)
 
 `vm.fs.read()` / `vm.fs.readText()` in the host read files **injected into the
 Emscripten filesystem** before start (kernel, initrd, BIOS, media), not files
 from inside the running guest:
 
 ```js
-const data = await vm.fs.read('/pack/bzImage')     // Uint8Array
-const text = await vm.fs.readText('/pack/bzImage') // string
+const data = await vm.fs.readStagedAsset('/pack/bzImage'); // Uint8Array
 ```
 
-The public SDK exposes the same capability as `vm.fs.readStagedAsset()`. The
-`vm.fs.readdir()` and `vm.fs.getFile()` methods exist but always reject with
-`ForgeUnsupportedError` — QEMU WASM has no general bridge to the guest
-filesystem. The `config.filesystem` keys (`basefs`/`baseurl`, `proxy_url`) are
-accepted by the C3 validator, but the QEMU backend does not implement
-9p/virtfs; they do not grant access to guest files.
+`vm.fs.readStagedAsset()` is the staged-runtime path (`/pack/...`).
+
+`vm.fs.readdir(path)` and `vm.fs.getFile(path)` are the guest-filesystem path.
+They work only after a PING/PONG handshake with the in-guest driver over the
+existing ttyS0 serial channel (opt-in, no 9p). Before that they reject with
+`ForgeUnsupportedError`: `Guest Driver not found. Install here: /driver/linux-x64.sh`.
+Install/run the driver inside the guest from `/driver/linux-x64.sh` (checksum
+`driver/linux-x64.sh.sha256`, SHA256
+`5ae014324683ba94510cbbb9fecbb89a33e26a6a40fcb580fa5abc1c6dc53cf5`). The
+guest is a static C agent (`scripts/guest-fs-agent.c`, compiled into the rootfs
+as `/usr/sbin/eos-fs-agent` and started by `rcS` on `/dev/ttyS0` with stderr to
+`/tmp/eos-fs-agent.log`); the binary form is required because the `FORG` frame
+header contains NUL bytes that a shell script cannot hold.
+
+```js
+await vm.fs.ping();                          // resolves on matching PONG
+const dir = await vm.fs.readdir('/etc');     // { entries:[{name,type,size}], path }
+const f = await vm.fs.getFile('/etc/os-release'); // { data:Uint8Array, size, truncated, path }
+```
+
+After PING, `vm.fs.capabilities` becomes
+`guestFilesystem/readdir/getFile: true` and `fs.capabilities` is emitted; PING
+can be repeated after a late driver install without reloading the VM.
+
+Limits/validation: `/` is root and absolute paths are accepted (leading `/` is
+stripped before sending); path must be non-empty, at most 4096 characters, with
+no `\0`/newline/`..`; one request in flight; max 500 directory entries; max 1 MiB
+file read; host timeout 10 s for requests and 5 s for PING. The
+`config.filesystem` keys (`basefs`/`baseurl`, `proxy_url`) are accepted by the
+C3 validator, but the QEMU backend still does not implement 9p/virtfs.
 
 Create a custom manifest JSON for the public SDK using the `forge-manifest/v1`
 schema ([`systems/manifest.schema.json`](../systems/manifest.schema.json),
@@ -231,8 +254,9 @@ keyboard module reports `unsupported` and cannot emit `pass`/`fail`. See
 | `cannot fetch .../guest/bzImage` | Run `npm run qemu-assets` — it builds the guest kernel and rootfs. |
 | `qemu.wasm download error` | Run `npm run qemu-assets` to fetch the QEMU WASM artifacts. |
 | No events | Register `vm.event(...)` before `vm.run()`; earlier events are buffered in the host. |
-| `eos.fs.read: filesystem is not available` | `filesystem` keys do not enable 9p in the QEMU backend. `vm.fs.read()` reads only staged runtime files (`/pack/...`). |
-| `ForgeUnsupportedError: vm.fs.getFile ...` | This is the expected result: QEMU WASM has no generic guest filesystem access. Use `vm.fs.readStagedAsset()`. |
+| `eos.fs.read: filesystem is not available` | `filesystem` keys do not enable 9p in the QEMU backend. `vm.fs.readStagedAsset()` reads only staged runtime files (`/pack/...`). |
+| `ForgeUnsupportedError: Guest Driver not found. Install here: /driver/linux-x64.sh` | The guest FS driver is not running/handshaken. Install and run `/driver/linux-x64.sh` inside the guest (checksum `driver/linux-x64.sh.sha256`); after PING, `vm.fs.capabilities.guestFilesystem` becomes `true`. |
+| `ForgeUnsupportedError: vm.fs.getFile ...` | For staged assets use `vm.fs.readStagedAsset()`. For guest files, install the guest driver and wait for the PING/`fs.capabilities` handshake. |
 | `Manifest "...-template" is an unbootable template and cannot be started` | `freebsd.json` / `windows.json` are unbootable templates (their `name` ends with `-template` and they have no boot source). Copy the file, add your own boot source (`kernel`, non-empty `media`, or `firmware: "uefi"` + `uefi.rom`) and remove the `-template` suffix from `name`. `"template": true` is rejected in vNext. |
 | `Manifest contains unknown key "..."` / `unknown keys are not allowed` | The public `forge-manifest/v1` (and legacy `forge-system/v1`) schema is strict — remove keys from the internal C3 config (`qemu_wasm`, `bios`, `engine`, …). |
 

@@ -1139,3 +1139,208 @@ test('QFW firmware artifacts have consistent provenance metadata', async (t) => 
 	assert.equal(sha256(shell), kernelMeta.payload_sha256);
 	assert.ok(kernel.subarray(1024).equals(shell), 'payload must be the real EFI Shell');
 });
+
+test('vm.fs.readdir/getFile throw ForgeUnsupportedError with driver message when no agent', async () => {
+	const vnext = await getForgeVNext();
+	const vm = await vnext.create({
+		manifest: { schema: 'forge-manifest/v1', name: 'fs-test', memory: 64 * 1024 * 1024, firmware: 'bios', kernel: './bzImage' },
+		baseUrl: new URL('https://forge.launchpage.pl/systems/'),
+	});
+	assert.equal(vm.fs.capabilities.guestFilesystem, false);
+	assert.equal(vm.fs.capabilities.readdir, false);
+	assert.equal(vm.fs.capabilities.getFile, false);
+	await assert.rejects(vm.fs.readdir('etc'), /Guest Driver not found/);
+	await assert.rejects(vm.fs.getFile('etc/os-release'), /Guest Driver not found/);
+	await vm.destroy();
+});
+
+test('vm.fs rejects invalid paths after PING (path validation)', async () => {
+	const vnext = await getForgeVNext();
+	const vm = await vnext.create({
+		manifest: { schema: 'forge-manifest/v1', name: 'fs-path-test', memory: 64 * 1024 * 1024, firmware: 'bios', kernel: './bzImage' },
+		baseUrl: new URL('https://forge.launchpage.pl/systems/'),
+	});
+	// Simulate capabilities enabled (PING handshake done) to reach path validation.
+	vm._fsCapabilities = Object.freeze({ guestFilesystem: true, readdir: true, getFile: true, stagedRuntimeAssets: true });
+	// Nie wysyłaj ramek przez worker (brak środowiska Worker w teście Node).
+	vm._sendFsFrame = () => {};
+
+	const invalidPaths = ['etc/..', 'etc/../passwd', 'etc\0passwd', 'etc\npasswd', '..', '../etc', 'etc//..//passwd'];
+	for (const p of invalidPaths) {
+		await assert.rejects(vm.fs.readdir(p), /invalid path/);
+		await assert.rejects(vm.fs.getFile(p), /invalid path/);
+	}
+	// Ścieżki absolutne ('/etc') oraz root ('/') są poprawne (normalizowane przez _validateFsPath).
+	await vm.destroy();
+});
+
+test('guest FS frame parser tolerates garbage between frames', async () => {
+	const vnext = await getForgeVNext();
+	const vm = await vnext.create({
+		manifest: { schema: 'forge-manifest/v1', name: 'fs-frame-test', memory: 64 * 1024 * 1024, firmware: 'bios', kernel: './bzImage' },
+		baseUrl: new URL('https://forge.launchpage.pl/systems/'),
+	});
+
+	// Build a valid frame: PONG with seq=1 (guest answers host PING).
+	const payload = JSON.stringify({ type: 'pong', seq: 1, ok: true });
+	const payloadBytes = [];
+	for (let i = 0; i < payload.length; i++) payloadBytes.push(payload.charCodeAt(i) & 0xff);
+	const magic = [0x46, 0x4f, 0x52, 0x47];
+	const hdr = [...magic, 0, 1, 0, 0, 0, 1, 0, 0, 0, payloadBytes.length];
+	const crcData = [...hdr, ...payloadBytes];
+	let crc = 0xffffffff;
+	for (const b of crcData) {
+		crc ^= b;
+		for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? ((crc >>> 1) ^ 0xedb88320) : (crc >>> 1);
+	}
+	crc = (crc ^ 0xffffffff) >>> 0;
+	const frame = [...hdr, (crc >>> 24) & 0xff, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff, ...payloadBytes];
+	const frameStr = String.fromCharCode(...frame);
+
+	// Rejestruj oczekujący PING, aby PONG został przyjęty (seq=1).
+	vm._fsPending.set(1, { resolve: () => {}, reject: () => {}, timer: null, method: 'ping', path: '' });
+
+	// Feed with garbage before, between, and after frames.
+	vm._feedFsSerial('kernel log garbage\nFORG' + frameStr.slice(4) + 'more garbage\n');
+	// The partial FORG at the start should not match; the real frame starts at the second FORG.
+	// Re-feed properly: garbage + full frame + garbage + full frame.
+	vm._feedFsSerial('random kernel output\n' + frameStr + '\nanother log line\n' + frameStr);
+
+	// Both PING frames should set capabilities (seq=1 is a duplicate, second is ignored as stale).
+	assert.equal(vm._fsCapabilities.guestFilesystem, true);
+	await vm.destroy();
+});
+
+test('guest FS CRC validation rejects corrupt frames', async () => {
+	const vnext = await getForgeVNext();
+	const vm = await vnext.create({
+		manifest: { schema: 'forge-manifest/v1', name: 'fs-crc-test', memory: 64 * 1024 * 1024, firmware: 'bios', kernel: './bzImage' },
+		baseUrl: new URL('https://forge.launchpage.pl/systems/'),
+	});
+
+	// Build a frame with a bad CRC byte.
+	const payload = JSON.stringify({ type: 'ping', seq: 1, path: '' });
+	const payloadBytes = [];
+	for (let i = 0; i < payload.length; i++) payloadBytes.push(payload.charCodeAt(i) & 0xff);
+	const magic = [0x46, 0x4f, 0x52, 0x47];
+	const hdr = [...magic, 0, 1, 0, 0, 0, 1, 0, 0, 0, payloadBytes.length];
+	const crcData = [...hdr, ...payloadBytes];
+	let crc = 0xffffffff;
+	for (const b of crcData) {
+		crc ^= b;
+		for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? ((crc >>> 1) ^ 0xedb88320) : (crc >>> 1);
+	}
+	crc = (crc ^ 0xffffffff) >>> 0;
+	// Corrupt the CRC.
+	const badFrame = [...hdr, 0xff, 0xff, 0xff, 0xff, ...payloadBytes];
+	vm._feedFsSerial(String.fromCharCode(...badFrame));
+
+	// Capabilities must stay false because the corrupt frame was dropped.
+	assert.equal(vm._fsCapabilities.guestFilesystem, false);
+	await vm.destroy();
+});
+
+test('guest FS frames are sent as raw bytes so UTF-8 encoding cannot corrupt CRC', async () => {
+	const vnext = await getForgeVNext();
+	const vm = await vnext.create({
+		manifest: { schema: 'forge-manifest/v1', name: 'fs-bytes-test', memory: 64 * 1024 * 1024, firmware: 'bios', kernel: './bzImage' },
+		baseUrl: new URL('https://forge.launchpage.pl/systems/'),
+	});
+	let sent = null;
+	vm._rpc = async (method, params) => { sent = { method, params }; return { ok: true }; };
+	vm._sendFsFrame('ping', 1, '');
+	assert.equal(sent.method, 'serial.send');
+	assert.ok(sent.params.text instanceof Uint8Array, 'FS frames must be Uint8Array');
+	const frame = Array.from(sent.params.text);
+	assert.equal(String.fromCharCode(...frame.slice(0, 4)), 'FORG');
+	assert.ok(frame.some((b) => b >= 0x80), 'frame must contain high bytes (CRC)');
+	let crc = 0xffffffff;
+	for (const b of [...frame.slice(0, 14), ...frame.slice(18)]) {
+		crc ^= b;
+		for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? ((crc >>> 1) ^ 0xedb88320) : (crc >>> 1);
+	}
+	crc = (crc ^ 0xffffffff) >>> 0;
+	const frameCrc = ((frame[14] << 24) | (frame[15] << 16) | (frame[16] << 8) | frame[17]) >>> 0;
+	assert.equal(frameCrc, crc);
+	await vm.destroy();
+});
+
+test('guest fs: capabilities stay false until PONG received', async () => {
+	const vnext = await getForgeVNext();
+	const vm = await vnext.create({
+		manifest: { schema: 'forge-manifest/v1', name: 'fs-caps-test', memory: 64 * 1024 * 1024, firmware: 'bios', kernel: './bzImage' },
+		baseUrl: new URL('https://forge.launchpage.pl/systems/'),
+	});
+	assert.equal(vm.fs.capabilities.guestFilesystem, false);
+	// Rejestruj oczekujący PING (seq=99), aby niesolicytowany PONG nie przełączał capabilities.
+	vm._fsPending.set(99, { resolve: () => {}, reject: () => {}, timer: null, method: 'ping', path: '' });
+	// Feed a PONG frame manually to simulate driver response.
+	const payload = JSON.stringify({ type: 'pong', seq: 99, ok: true });
+	const payloadBytes = [];
+	for (let i = 0; i < payload.length; i++) payloadBytes.push(payload.charCodeAt(i) & 0xff);
+	const magic = [0x46, 0x4f, 0x52, 0x47];
+	const hdr = [...magic, 0, 1, 0, 0, 0, 99, 0, 0, 0, payloadBytes.length];
+	const crcData = [...hdr, ...payloadBytes];
+	let crc = 0xffffffff;
+	for (const b of crcData) {
+		crc ^= b;
+		for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? ((crc >>> 1) ^ 0xedb88320) : (crc >>> 1);
+	}
+	crc = (crc ^ 0xffffffff) >>> 0;
+	const frame = [...hdr, (crc >>> 24) & 0xff, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff, ...payloadBytes];
+	vm._feedFsSerial(String.fromCharCode(...frame));
+	assert.equal(vm.fs.capabilities.guestFilesystem, true);
+	assert.equal(vm.fs.capabilities.readdir, true);
+	assert.equal(vm.fs.capabilities.getFile, true);
+	await vm.destroy();
+});
+
+test('dist ships guest FS driver installer with matching sha256', async () => {
+	const driverPath = path.join(DIST, 'driver', 'linux-x64.sh');
+	const shaPath = path.join(DIST, 'driver', 'linux-x64.sh.sha256');
+	assert.ok(await pathExists(driverPath), 'dist/driver/linux-x64.sh must exist');
+	assert.ok(await pathExists(shaPath), 'dist/driver/linux-x64.sh.sha256 must exist');
+	const driver = await fs.readFile(driverPath);
+	const shaFile = (await fs.readFile(shaPath, 'utf8')).trim();
+	const crypto = await import('node:crypto');
+	const actual = crypto.createHash('sha256').update(driver).digest('hex');
+	const expected = shaFile.split(/\s+/)[0];
+	assert.equal(actual, expected, 'driver sha256 must match the recorded checksum');
+});
+
+test('build-dist.sh copies examples/guest-fs into dist', async () => {
+	const distScript = await fs.readFile(path.join(ROOT, 'scripts', 'build-dist.sh'), 'utf8');
+	assert.match(distScript, /examples\/guest-fs/);
+	assert.ok(await pathExists(path.join(DIST, 'examples', 'guest-fs', 'index.html')));
+	assert.ok(await pathExists(path.join(DIST, 'examples', 'guest-fs', 'README.md')));
+});
+
+test('fs.capabilities event is emitted after PONG', async () => {
+	const vnext = await getForgeVNext();
+	const vm = await vnext.create({
+		manifest: { schema: 'forge-manifest/v1', name: 'fs-event-test', memory: 64 * 1024 * 1024, firmware: 'bios', kernel: './bzImage' },
+		baseUrl: new URL('https://forge.launchpage.pl/systems/'),
+	});
+	let capsEvent = null;
+	vm.on('fs.capabilities', (caps) => { capsEvent = caps; });
+	// Rejestruj oczekujący PING (seq=7), aby PONG został przyjęty.
+	vm._fsPending.set(7, { resolve: () => {}, reject: () => {}, timer: null, method: 'ping', path: '' });
+	const payload = JSON.stringify({ type: 'pong', seq: 7, ok: true });
+	const payloadBytes = [];
+	for (let i = 0; i < payload.length; i++) payloadBytes.push(payload.charCodeAt(i) & 0xff);
+	const magic = [0x46, 0x4f, 0x52, 0x47];
+	const hdr = [...magic, 0, 1, 0, 0, 0, 7, 0, 0, 0, payloadBytes.length];
+	const crcData = [...hdr, ...payloadBytes];
+	let crc = 0xffffffff;
+	for (const b of crcData) {
+		crc ^= b;
+		for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? ((crc >>> 1) ^ 0xedb88320) : (crc >>> 1);
+	}
+	crc = (crc ^ 0xffffffff) >>> 0;
+	const frame = [...hdr, (crc >>> 24) & 0xff, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff, ...payloadBytes];
+	vm._feedFsSerial(String.fromCharCode(...frame));
+	assert.ok(capsEvent, 'fs.capabilities event must be emitted');
+	assert.equal(capsEvent.name, 'fs.capabilities');
+	assert.equal(vm.fs.capabilities.guestFilesystem, true);
+	await vm.destroy();
+});

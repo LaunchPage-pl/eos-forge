@@ -319,8 +319,8 @@ test).
 ## 4. FAT-disk path: runtime verification status (as of 2026-12-19)
 
 The results below are **historical**: they describe the FAT-disk U-Boot path
-before the QFW and canvas/VBE work. Current confirmed behaviour is in sections 5
-and 6. Results from real QEMU WASM in a browser (CDP/Chrome, canvas mounted
+before the QFW and canvas/VBE work. Current confirmed behaviour is in sections 2,
+5 and 6. Results from real QEMU WASM in a browser (CDP/Chrome, canvas mounted
 before `vm.start()`):
 
 ### What works
@@ -475,10 +475,13 @@ Status:
   diagnostics indicate the `Shell>` prompt renders on the canvas. The exact
   browser transcript or screenshot is **not stored in the repository**, so treat
   the visible canvas prompt as reported rather than independently documented.
-- **Interactive keyboard input is not verified.** There is no proven full
+- **Interactive keyboard input is not verified for this EFI Shell canvas
+  variant** (`systems/efi-shell-canvas-vga.json`). There is no proven full
   `DOM keydown → Emscripten/SDL2 → QEMU input → PS/2 enqueue → IRQ1` chain with
-  a `KEY_PATH_OBSERVED` finding. The text in `examples/forge/index.html`
-  describing key forwarding states the intended path, not a verified result.
+  a `KEY_PATH_OBSERVED` finding for the Shell GOP path. Do not confuse this with
+  the QFW Linux `tty0`/fbcon + PS/2 path in section 2, which is confirmed by
+  live browser QA. The text in `examples/forge/index.html` describing key
+  forwarding states the intended path, not a verified result for this variant.
   Use `Forge.diagnostics` (see [INSPECTOR.md](INSPECTOR.md)) to investigate;
   the stock QEMU WASM build reports `unsupported` (`QEMU_PROBE_UNAVAILABLE`).
 

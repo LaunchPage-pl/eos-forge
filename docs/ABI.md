@@ -185,17 +185,67 @@ one of these forms:
 `bzimage_initrd_from_filesystem` may only be `true` when `basefs` is present.
 
 **No 9p/virtfs bridge is implemented by the QEMU WASM adapter.** These keys do
-not give the guest a readable filesystem through Forge. `vm.fs.read()` and
-`vm.fs.readText()` in the JS host read files that were *staged into the
-Emscripten runtime* (`/pack/...`: kernel, initrd, BIOS, media), not files inside
-the running guest:
+not give the guest a readable filesystem through Forge.
+
+### Filesystem access (staged assets vs guest FS)
+
+**Staged runtime assets (`/pack/...`)** are files injected into the Emscripten
+runtime before boot (kernel, initrd, BIOS, media). The JS host reads them with
+`vm.fs.read()` / `vm.fs.readText()`; the public SDK exposes the same capability
+as `vm.fs.readStagedAsset()`:
 
 ```js
-const bytes = await vm.fs.read('/pack/bzImage')       // Uint8Array
-const text = await vm.fs.readText('/pack/bzImage')    // string
+const bytes = await vm.fs.readStagedAsset('/pack/bzImage'); // Uint8Array
 ```
 
-The public SDK exposes the same capability as `vm.fs.readStagedAsset()`. Its
-`vm.fs.readdir()` and `vm.fs.getFile()` methods are deliberately exposed but
-always reject with `ForgeUnsupportedError`; they never return faked guest files.
-Calls made before `vm.run()` or for unstaged paths throw a clear error.
+**Guest filesystem (opt-in serial bridge)** is separate from `/pack`. The vNext
+SDK exposes `vm.fs.ping()`, `vm.fs.readdir(path)` and `vm.fs.getFile(path)`, but
+reads work only after a PING/PONG handshake with the guest driver over the
+existing ttyS0 serial channel (no 9p, no QEMU rebuild, no auto-write to COM1).
+
+- **Before a successful PING:** `vm.fs.capabilities` is
+  `{ guestFilesystem:false, readdir:false, getFile:false, stagedRuntimeAssets:true }`.
+  `vm.fs.readdir(path)` / `vm.fs.getFile(path)` reject with
+  `ForgeUnsupportedError` and the exact message
+  `Guest Driver not found. Install here: /driver/linux-x64.sh` (the SDK prefixes
+  it with `vm.fs.<method> is not supported: `). This check runs before path
+  validation, so it also applies to `""` and `readdir()` with no argument. No
+  files are faked.
+- **After a successful PING:** `vm.fs.ping()` resolves on a matching `pong`
+  frame, capabilities switch to `guestFilesystem/readdir/getFile: true`, and the
+  SDK emits `fs.capabilities`. PING can be repeated after a late driver install
+  without reloading the VM. Results come only from guest agent response frames.
+- **API (vNext):** `readdir(path)` resolves to `{ entries: Array<{name,type,size}>, path }`;
+  `getFile(path)` resolves to `{ data: Uint8Array, size, truncated, path }`.
+  Paths are relative to the guest root; `/` means root and absolute paths such as
+  `/etc` and `/etc/os-release` are accepted (the host strips the leading `/`).
+- **Limits / validation:** host rejects empty paths, paths over 4096 characters
+  (`path too long`), and paths containing `\0`, newline or `..` with
+  `ForgeConfigError`; only one request may be in flight
+  (`previous request in progress`). The agent enforces max 500 directory entries
+  and max 1 MiB file reads (`file too large`), and reports `invalid path`,
+  `not found`, `permission denied` or `not a directory`. Host timeouts are 10 s
+  for LIST/READ and 5 s for PING.
+- **Frames and C agent:** binary `FORG` v1 frames
+  `[MAGIC:4 "FORG"][VERSION:2=1][SEQ:4][LENGTH:4][CRC32:4][PAYLOAD:LENGTH]`,
+  big-endian, CRC32 IEEE over header bytes 0..13 plus JSON payload (max 1 MiB).
+  Payload types are `ping`/`list`/`read`, answered with `pong`/`list_response`/
+  `read_response`. The host sends each frame as a raw `Uint8Array` through the
+  `serial.send` RPC, and the worker passes binary views directly to
+  `vm.sendText`; UTF-8 text encoding would expand frame bytes `>= 0x80` (in the
+  CRC) and break framing. The in-guest agent is a **static C binary**
+  (`scripts/guest-fs-agent.c`, compiled with `gcc -static -O2` in the
+  `rootfs-dev` stage by `scripts/fetch-qemu-assets.sh`) installed at
+  `/usr/sbin/eos-fs-agent`; a shell script cannot hold the NUL bytes in the FORG
+  header. `rcS` starts it on `/dev/ttyS0` without `nohup`, with stderr to
+  `/tmp/eos-fs-agent.log`. It sets raw 115200 serial mode, resolves paths with
+  `openat`/`O_NOFOLLOW` relative to `/` (blocking symlink escape), and answers
+  only valid request frames; it never auto-types.
+- **Driver and image:** the installer is published as `/driver/linux-x64.sh`
+  (repo: `driver/linux-x64.sh`, checksum: `driver/linux-x64.sh.sha256`,
+  SHA256 `5ae014324683ba94510cbbb9fecbb89a33e26a6a40fcb580fa5abc1c6dc53cf5`).
+  The guest image revision is `linux-guest-fs-v8` (dist `rootfs.bin` SHA256
+  `7b087270074456335c4c3d127a2a9fbe6e0605cd2097e7cda2cb8a47df8a5e2d`).
+
+`vm.fs.readStagedAsset()` remains the way to read staged `/pack/...` runtime
+files; it does not read files from inside the running guest.

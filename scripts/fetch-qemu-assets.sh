@@ -67,7 +67,7 @@ if [[ "$FORCE" == "1" || ! -f "$VENDOR/qemu-system-x86_64.wasm" || ! -f "$VENDOR
 	NEED_QEMU_BUILD=1
 fi
 NEED_GUEST=0
-GUEST_REVISION="linux-ps2-atkbd-fbcon-v2"
+GUEST_REVISION="linux-guest-fs-v8"
 GUEST_STAMP="$GUEST/.build-revision"
 if [[ ! -f "$GUEST/bzImage" || ! -f "$GUEST/rootfs.bin" || ! -f "$GUEST_STAMP" || "$(cat "$GUEST_STAMP" 2>/dev/null || true)" != "$GUEST_REVISION" ]]; then
 	NEED_GUEST=1
@@ -990,6 +990,30 @@ if [[ "$NEED_GUEST" == "1" ]]; then
 	echo "Building small BusyBox Linux image (bzImage + rootfs.bin) ..."
 	GUEST_TMP="$TMP/guest"
 	mkdir -p "$GUEST_TMP"
+	# Install the binary-safe guest FS agent into the rootfs image so it is
+	# available at /usr/sbin/eos-fs-agent inside the guest. A static C binary
+	# is required: the FORG frame header contains NUL bytes that BusyBox sh
+	# cannot hold in shell variables.
+	cp "$ROOT/scripts/guest-fs-agent.c" "$SRC/examples/x86_64/image/guest-fs-agent.c"
+	# Patch the guest Dockerfile: compile the agent in the rootfs-dev stage
+	# (ubuntu, which has gcc), NOT in the final FROM scratch stage.
+	# Insert before the mke2fs step.
+	GUEST_DOCKERFILE="$SRC/examples/x86_64/image/Dockerfile"
+	if [[ -f "$GUEST_DOCKERFILE" ]]; then
+		sed -i '/RUN mke2fs -d \/rootfs rootfs.bin/i\    COPY guest-fs-agent.c \/work\/guest-fs-agent.c\n    RUN mkdir -p /rootfs/usr/sbin && gcc -static -O2 -o /rootfs/usr/sbin/eos-fs-agent /work/guest-fs-agent.c\n' "$GUEST_DOCKERFILE"
+	fi
+	# Patch rcS to auto-start the agent on ttyS0 (BusyBox init).
+	RC_S="$SRC/examples/x86_64/image/rcS"
+	if [[ -f "$RC_S" ]]; then
+		sed -i '/eos-fs-agent/d' "$RC_S"
+		cat >> "$RC_S" <<'EOF'
+
+# Start eos-forge guest filesystem agent on ttyS0 (serial console).
+cd /tmp
+stty -F /dev/ttyS0 raw -echo 2>/dev/null || true
+/usr/sbin/eos-fs-agent < /dev/ttyS0 > /dev/ttyS0 2>/tmp/eos-fs-agent.log &
+EOF
+	fi
 	docker build --output=type=local,dest="$GUEST_TMP" "$SRC/examples/x86_64/image"
 	cp "$GUEST_TMP/bzImage" "$GUEST/bzImage"
 	cp "$GUEST_TMP/rootfs.bin" "$GUEST/rootfs.bin"
